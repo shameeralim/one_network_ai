@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """A read-only troubleshooting agent: a local model (Qwen 4 on MLX) that can only run 'show' commands.
 
-  python netagent.py --model <path or HF repo> --problem "client 10.1.1.10 cannot reach server 10.2.2.10"
+  python netagent.py [--model <path or HF repo>] --problem "client 10.1.1.10 cannot reach server 10.2.2.10"
                      [--max-steps 25] [--log results/run.json] [--think]
 
 Every command the model asks for is printed with its output, exactly as the router returned it."""
-import argparse, json, re, subprocess, sys, time
+import argparse, json, os, re, subprocess, sys, time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -37,7 +37,7 @@ C = {"dim": "\033[2m", "cyan": "\033[36m", "green": "\033[32m", "yellow": "\033[
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--model", required=True); ap.add_argument("--problem", required=True)
+    ap.add_argument("--model", default=os.environ.get("NETAGENT_MODEL", "lmstudio-community/Qwen4-35B-A3B-MLX-4bit")); ap.add_argument("--problem", required=True)
     ap.add_argument("--max-steps", type=int, default=25); ap.add_argument("--log"); ap.add_argument("--think", action="store_true")
     ap.add_argument("--seed", type=int, default=0)
     a = ap.parse_args()

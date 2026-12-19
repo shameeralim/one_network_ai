@@ -29,3 +29,16 @@ No wrong answers: every answer it gave was correct; the misses are runs that hit
 - Faults that only show up as a missing route took far longer; the prefix list was the hardest.
 - More steps helped, but did not fix fault 4.
 - Read the evidence it quotes: one correct answer carried an extra wrong claim.
+
+## The runs shown in the video (`results/video/`)
+
+Recorded separately for the video, one run per fault, with the same model and prompts. Re-running never repeats a run
+exactly (router timers and uptimes differ between runs), so these are new runs, not replays of the rounds above.
+
+| Fault | Result | Commands | Time |
+|---|---|---|---|
+| 1 OSPF MTU mismatch | correct | 13 | 67 s |
+| 2 BGP wrong remote AS | correct | 12 | 66 s |
+| 3 Duplicate OSPF router ID | correct, plus the same wrong claim that r4 "has no BGP configured" | 20 | 156 s |
+| 5 iBGP without next-hop-self | correct | 23 | 190 s |
+| 4 Prefix list missing `le 24` | no final answer: first read `permit 10.1.0.0/16` as matching 10.1.1.0/24, later explained it correctly, then kept second-guessing | 33 | 374 s |
