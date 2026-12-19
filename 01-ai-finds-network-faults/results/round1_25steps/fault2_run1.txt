@@ -1,0 +1,380 @@
+[1mProblem:[0m client 10.1.1.10 cannot reach server 10.2.2.10
+
+[2mI'll systematically trace the path from client to server, checking each hop's routing and control plane. Let me start by examining the routing tables and OSPF/BGP neighbor states on each router.
+
+**Step 1: Check r1 (client gateway) - routing and interfaces**[0m
+[36mr1# show ip route[0m
+Codes: K - kernel route, C - connected, L - local, S - static,
+       R - RIP, O - OSPF, I - IS-IS, B - BGP, E - EIGRP, N - NHRP,
+       T - Table, v - VNC, V - VNC-Direct, A - Babel, F - PBR,
+       f - OpenFabric, t - Table-Direct,
+       > - selected route, * - FIB route, q - queued, r - rejected, b - backup
+       t - trapped, o - offload failure
+
+IPv4 unicast VRF default:
+L * 1.1.1.1/32 is directly connected, lo, weight 1, 00:11:20
+C>* 1.1.1.1/32 is directly connected, lo, weight 1, 00:11:20
+O>* 2.2.2.2/32 [110/10] via 10.0.12.2, eth1, weight 1, 00:00:31
+C>* 10.0.12.0/30 is directly connected, eth1, weight 1, 00:11:20
+L>* 10.0.12.1/32 is directly connected, eth1, weight 1, 00:11:20
+C>* 10.1.1.0/24 is directly connected, eth2, weight 1, 00:11:19
+L>* 10.1.1.1/32 is directly connected, eth2, weight 1, 00:11:19
+C>* 172.20.20.0/24 is directly connected, eth0, weight 1, 00:11:20
+L>* 172.20.20.8/32 is directly connected, eth0, weight 1, 00:11:20
+
+[36mr1# show ip ospf neighbor[0m
+Neighbor ID     Pri State           Up Time         Dead Time Address         Interface                        RXmtL RqstL DBsmL
+2.2.2.2           1 Full/-          35.987s           34.087s 10.0.12.2       eth1:10.0.12.1                       0     0     0
+
+[2mr1 has a route to 2.2.2.2 via r2, and OSPF neighborship is up. But I notice r1 doesn't have a route to 10.2.2.0/24 (Site B server network). Let me check r2's routing.[0m
+[36mr2# show ip route[0m
+Codes: K - kernel route, C - connected, L - local, S - static,
+       R - RIP, O - OSPF, I - IS-IS, B - BGP, E - EIGRP, N - NHRP,
+       T - Table, v - VNC, V - VNC-Direct, A - Babel, F - PBR,
+       f - OpenFabric, t - Table-Direct,
+       > - selected route, * - FIB route, q - queued, r - rejected, b - backup
+       t - trapped, o - offload failure
+
+IPv4 unicast VRF default:
+O>* 1.1.1.1/32 [110/10] via 10.0.12.1, eth1, weight 1, 00:00:42
+L * 2.2.2.2/32 is directly connected, lo, weight 1, 00:11:30
+C>* 2.2.2.2/32 is directly connected, lo, weight 1, 00:11:30
+C>* 10.0.2.0/30 is directly connected, eth2, weight 1, 00:11:30
+L>* 10.0.2.1/32 is directly connected, eth2, weight 1, 00:11:30
+C>* 10.0.12.0/30 is directly connected, eth1, weight 1, 00:11:30
+L>* 10.0.12.2/32 is directly connected, eth1, weight 1, 00:11:30
+O>* 10.1.1.0/24 [110/20] via 10.0.12.1, eth1, weight 1, 00:00:42
+C>* 172.20.20.0/24 is directly connected, eth0, weight 1, 00:11:30
+L>* 172.20.20.9/32 is directly connected, eth0, weight 1, 00:11:30
+
+[36mr2# show ip bgp summary[0m
+IPv4 Unicast Summary:
+BGP router identifier 2.2.2.2, local AS number 65001 VRF default vrf-id 0
+BGP table version 15
+RIB entries 1, using 160 bytes of memory
+Peers 1, using 23 KiB of memory
+
+Neighbor        V         AS   MsgRcvd   MsgSent   TblVer  InQ OutQ  Up/Down State/PfxRcd   PfxSnt Desc
+10.0.2.2        4      65000        31        25       14    0    0 00:11:29            0        1 c1-core
+
+Total number of neighbors 1
+
+[2mI see that r2 has no route to 10.2.2.0/24 (Site B). The BGP session with c1 is up but only receiving 0 prefixes. Let me check c1 and c2.[0m
+[36mc1# show ip route[0m
+Codes: K - kernel route, C - connected, L - local, S - static,
+       R - RIP, O - OSPF, I - IS-IS, B - BGP, E - EIGRP, N - NHRP,
+       T - Table, v - VNC, V - VNC-Direct, A - Babel, F - PBR,
+       f - OpenFabric, t - Table-Direct,
+       > - selected route, * - FIB route, q - queued, r - rejected, b - backup
+       t - trapped, o - offload failure
+
+IPv4 unicast VRF default:
+C>* 10.0.2.0/30 is directly connected, eth1, weight 1, 00:11:48
+L>* 10.0.2.2/32 is directly connected, eth1, weight 1, 00:11:48
+C>* 10.0.100.0/30 is directly connected, eth2, weight 1, 00:11:48
+L>* 10.0.100.1/32 is directly connected, eth2, weight 1, 00:11:48
+B>* 10.1.1.0/24 [20/0] via 10.0.2.1, eth1, weight 1, 00:01:00
+L * 10.255.0.1/32 is directly connected, lo, weight 1, 00:11:48
+C>* 10.255.0.1/32 is directly connected, lo, weight 1, 00:11:48
+O>* 10.255.0.2/32 [110/10] via 10.0.100.2, eth2, weight 1, 00:11:33
+C>* 172.20.20.0/24 is directly connected, eth0, weight 1, 00:11:48
+L>* 172.20.20.5/32 is directly connected, eth0, weight 1, 00:11:48
+
+[36mc1# show ip bgp summary[0m
+IPv4 Unicast Summary:
+BGP router identifier 10.255.0.1, local AS number 65000 VRF default vrf-id 0
+BGP table version 17
+RIB entries 1, using 160 bytes of memory
+Peers 2, using 46 KiB of memory
+
+Neighbor        V         AS   MsgRcvd   MsgSent   TblVer  InQ OutQ  Up/Down State/PfxRcd   PfxSnt Desc
+10.0.2.1        4      65001        24        31       17    0    0 00:11:47            1        1 r2-site-a
+10.255.0.2      4      65000        23        25       16    0    0 00:11:33            0        1 c2-core
+
+Total number of neighbors 2
+
+[2mc1 has learned 10.1.1.0/24 from r2 via BGP, but the iBGP session with c2 is only receiving 0 prefixes. Let me check c2.[0m
+[36mc2# show ip route[0m
+Codes: K - kernel route, C - connected, L - local, S - static,
+       R - RIP, O - OSPF, I - IS-IS, B - BGP, E - EIGRP, N - NHRP,
+       T - Table, v - VNC, V - VNC-Direct, A - Babel, F - PBR,
+       f - OpenFabric, t - Table-Direct,
+       > - selected route, * - FIB route, q - queued, r - rejected, b - backup
+       t - trapped, o - offload failure
+
+IPv4 unicast VRF default:
+C>* 10.0.3.0/30 is directly connected, eth2, weight 1, 00:12:09
+L>* 10.0.3.1/32 is directly connected, eth2, weight 1, 00:12:09
+C>* 10.0.100.0/30 is directly connected, eth1, weight 1, 00:12:09
+L>* 10.0.100.2/32 is directly connected, eth1, weight 1, 00:12:09
+B>  10.1.1.0/24 [200/0] via 10.255.0.1 (recursive), weight 1, 00:01:21
+  *                       via 10.0.100.1, eth1, weight 1, 00:01:21
+O>* 10.255.0.1/32 [110/10] via 10.0.100.1, eth1, weight 1, 00:11:54
+L * 10.255.0.2/32 is directly connected, lo, weight 1, 00:12:09
+C>* 10.255.0.2/32 is directly connected, lo, weight 1, 00:12:09
+C>* 172.20.20.0/24 is directly connected, eth0, weight 1, 00:12:09
+L>* 172.20.20.6/32 is directly connected, eth0, weight 1, 00:12:09
+
+[36mc2# show ip bgp summary[0m
+IPv4 Unicast Summary:
+BGP router identifier 10.255.0.2, local AS number 65000 VRF default vrf-id 0
+BGP table version 15
+RIB entries 1, using 160 bytes of memory
+Peers 2, using 46 KiB of memory
+
+Neighbor        V         AS   MsgRcvd   MsgSent   TblVer  InQ OutQ  Up/Down State/PfxRcd   PfxSnt Desc
+10.0.3.2        4      65020        36        45        0    0    0 00:01:18         Idle        0 r3-site-b
+10.255.0.1      4      65000        23        22       15    0    0 00:11:54            1        0 c1-core
+
+Total number of neighbors 2
+
+[2mThe BGP session between c2 and r3 (10.0.3.2) is in **Idle** state. Let me check r3 to understand why.[0m
+[36mr3# show ip route[0m
+Codes: K - kernel route, C - connected, L - local, S - static,
+       R - RIP, O - OSPF, I - IS-IS, B - BGP, E - EIGRP, N - NHRP,
+       T - Table, v - VNC, V - VNC-Direct, A - Babel, F - PBR,
+       f - OpenFabric, t - Table-Direct,
+       > - selected route, * - FIB route, q - queued, r - rejected, b - backup
+       t - trapped, o - offload failure
+
+IPv4 unicast VRF default:
+L * 3.3.3.3/32 is directly connected, lo, weight 1, 00:12:28
+C>* 3.3.3.3/32 is directly connected, lo, weight 1, 00:12:28
+O>* 4.4.4.4/32 [110/10] via 10.0.34.2, eth2, weight 1, 00:11:13
+C>* 10.0.3.0/30 is directly connected, eth1, weight 1, 00:12:28
+L>* 10.0.3.2/32 is directly connected, eth1, weight 1, 00:12:28
+C>* 10.0.34.0/30 is directly connected, eth2, weight 1, 00:12:28
+L>* 10.0.34.1/32 is directly connected, eth2, weight 1, 00:12:28
+O>* 10.2.2.0/24 [110/20] via 10.0.34.2, eth2, weight 1, 00:11:13
+C>* 172.20.20.0/24 is directly connected, eth0, weight 1, 00:12:29
+L>* 172.20.20.2/32 is directly connected, eth0, weight 1, 00:12:29
+
+[36mr3# show ip bgp summary[0m
+IPv4 Unicast Summary:
+BGP router identifier 3.3.3.3, local AS number 65002 VRF default vrf-id 0
+BGP table version 15
+RIB entries 1, using 160 bytes of memory
+Peers 1, using 23 KiB of memory
+
+Neighbor        V         AS   MsgRcvd   MsgSent   TblVer  InQ OutQ  Up/Down State/PfxRcd   PfxSnt Desc
+10.0.3.1        4      65000        44        41        0    0    0 00:01:37         Idle        0 c2-core
+
+Total number of neighbors 1
+
+[2mThe BGP session between r3 and c2 is in Idle state. r3 has no route to 10.1.1.0/24. Let me check the BGP configuration on r3 to understand why the session isn't establishing.[0m
+[36mr3# show running-config[0m
+Building configuration...
+
+Current configuration:
+!
+frr version 10.7.1_git
+frr defaults traditional
+hostname r3
+log file /tmp/frr.log informational
+service integrated-vtysh-config
+!
+interface eth1
+ ip address 10.0.3.2/30
+exit
+!
+interface eth2
+ ip address 10.0.34.1/30
+ ip ospf area 0
+ ip ospf network point-to-point
+exit
+!
+interface lo
+ ip address 3.3.3.3/32
+ ip ospf area 0
+exit
+!
+router bgp 65002
+ bgp router-id 3.3.3.3
+ no bgp ebgp-requires-policy
+ neighbor 10.0.3.1 remote-as 65000
+ neighbor 10.0.3.1 description c2-core
+ !
+ address-family ipv4 unicast
+  network 10.2.2.0/24
+ exit-address-family
+exit
+!
+router ospf
+ ospf router-id 3.3.3.3
+ redistribute bgp
+exit
+!
+end
+
+[36mr3# show ip bgp neighbors 10.0.3.1[0m
+BGP neighbor is 10.0.3.1, remote AS 65000, local AS 65002, external link
+  Local Role: undefined
+  Remote Role: undefined
+ Description: c2-core
+Hostname: c2
+  BGP version 4, remote router ID 10.255.0.2, local router ID 3.3.3.3
+  BGP state = Idle
+  Last read 00:02:09, Last write 00:00:08
+  Hold time is 180 seconds, keepalive interval is 60 seconds
+  Configured hold time is 180 seconds, keepalive interval is 60 seconds
+  Configured tcp-mss is 0, synced tcp-mss is 0
+  Configured conditional advertisements interval is 60 seconds
+  Graceful restart information:
+    Local GR Mode: Helper*
+    Remote GR Mode: NotApplicable
+
+    R bit: False
+    N bit: False
+    Timers:
+      Configured Restart Time(sec): 120
+      Received Restart Time(sec): 120
+      Configured LLGR Stale Path Time(sec): 0
+  Message statistics:
+    Inq depth is 0
+    Outq depth is 0
+                         Sent       Rcvd
+    Opens:                  9          8
+    Notifications:          4         12
+    Updates:               16         16
+    Keepalives:            14         11
+    Route Refresh:          0          0
+    Capability:             0          0
+    Total:                 43         47
+
+  Prefix statistics:
+    Inbound filtered: 0
+    AS-PATH loop: 3
+    Originator loop: 0
+    Cluster loop: 0
+    Invalid next-hop: 0
+    Withdrawn: 0
+    Attributes discarded: 0
+
+  Minimum time between advertisement runs is 0 seconds
+  Update delay timer is 0 seconds (remaining: 0)
+
+ For address family: IPv4 Unicast
+  Not part of any update group
+  Community attribute sent to this neighbor(all)
+  0 accepted prefixes, 0 received duplicates
+
+  Connections established 2; dropped 2
+  Last reset 00:02:06,  Notification received (OPEN Message Error/Bad Peer AS)
+  Message received that caused BGP to send a NOTIFICATION:
+    FFFFFFFF FFFFFFFF FFFFFFFF FFFFFFFF
+    00630104 FDE800B4 0AFF0002 46020601
+    04000100 01020202 00020246 00020641
+    040000FD E8020206 00020645 04000101
+    0102074C 05000101 00000206 49040263
+    32000204 40024078 02094707 00010180
+    000000
+  External BGP neighbor may be up to 1 hops away.
+Local host: 10.0.3.2, Local port: 44250
+Foreign host: 10.0.3.1, Foreign port: 179
+Nexthop: 10.0.3.2
+Nexthop global: fe80::a8c1:abff:fe7c:1e7d
+Nexthop local: fe80::a8c1:abff:fe7c:1e7d
+BGP connection: shared network
+BGP Connect Retry Timer in Seconds: 30
+Next start timer due in 112 seconds
+Read thread: off  Write thread: off  FD used: -1
+
+[2mNow I can see the issue clearly. The BGP neighbor session between r3 and c2 is in **Idle** state with the error "OPEN Message Error/Bad Peer AS". Let me check c2's BGP configuration to see the AS number mismatch.[0m
+[36mc2# show running-config[0m
+Building configuration...
+
+Current configuration:
+!
+frr version 10.7.1_git
+frr defaults traditional
+hostname c2
+log file /tmp/frr.log informational
+service integrated-vtysh-config
+!
+interface eth1
+ ip address 10.0.100.2/30
+ ip ospf area 0
+ ip ospf network point-to-point
+exit
+!
+interface eth2
+ ip address 10.0.3.1/30
+exit
+!
+interface lo
+ ip address 10.255.0.2/32
+ ip ospf area 0
+exit
+!
+router bgp 65000
+ bgp router-id 10.255.0.2
+ no bgp ebgp-requires-policy
+ neighbor 10.0.3.2 remote-as 65020
+ neighbor 10.0.3.2 description r3-site-b
+ neighbor 10.255.0.1 remote-as 65000
+ neighbor 10.255.0.1 description c1-core
+ neighbor 10.255.0.1 update-source lo
+ !
+ address-family ipv4 unicast
+  neighbor 10.255.0.1 next-hop-self
+ exit-address-family
+exit
+!
+router ospf
+ ospf router-id 10.255.0.2
+exit
+!
+end
+
+[2mNow I can see the root cause. On c2, the BGP neighbor to r3 is configured with `neighbor 10.0.3.2 remote-as 65020`, but r3's actual AS number is **65002** (as shown in r3's BGP configuration: `router bgp 65002`).
+
+The AS numbers don't match:
+- c2 expects the neighbor at 10.0.3.2 to be in AS **65020**
+- r3 is actually configured in AS **65002**
+
+This causes the BGP OPEN message to be rejected with "Bad Peer AS" error, preventing the eBGP session from establishing.
+
+Let me also verify r4 to confirm the full picture:[0m
+[36mr4# show ip route[0m
+Codes: K - kernel route, C - connected, L - local, S - static,
+       R - RIP, O - OSPF, I - IS-IS, B - BGP, E - EIGRP, N - NHRP,
+       T - Table, v - VNC, V - VNC-Direct, A - Babel, F - PBR,
+       f - OpenFabric, t - Table-Direct,
+       > - selected route, * - FIB route, q - queued, r - rejected, b - backup
+       t - trapped, o - offload failure
+
+IPv4 unicast VRF default:
+O>* 3.3.3.3/32 [110/10] via 10.0.34.1, eth1, weight 1, 00:12:08
+L * 4.4.4.4/32 is directly connected, lo, weight 1, 00:13:23
+C>* 4.4.4.4/32 is directly connected, lo, weight 1, 00:13:23
+C>* 10.0.34.0/30 is directly connected, eth1, weight 1, 00:13:23
+L>* 10.0.34.2/32 is directly connected, eth1, weight 1, 00:13:23
+C>* 10.2.2.0/24 is directly connected, eth2, weight 1, 00:13:23
+L>* 10.2.2.1/32 is directly connected, eth2, weight 1, 00:13:23
+C>* 172.20.20.0/24 is directly connected, eth0, weight 1, 00:13:23
+L>* 172.20.20.3/32 is directly connected, eth0, weight 1, 00:13:23
+
+
+[32mThis confirms the issue. r4 has 10.2.2.0/24 directly connected, and r3 has an OSPF route to it, but since the eBGP session between c2 and r3 is down, the route to 10.2.2.0/24 is never advertised to the core, and traffic from Site A cannot reach Site B.
+
+---
+
+ROOT CAUSE: **c2** has a misconfigured BGP neighbor AS number — it expects AS 65020 for neighbor 10.0.3.2 (r3), but r3 is actually running in AS 65002, causing the eBGP session to fail with "Bad Peer AS" error.
+
+EVIDENCE: 
+- c2's BGP config: `neighbor 10.0.3.2 remote-as 65020`
+- r3's BGP config: `router bgp 65002`
+- r3 BGP neighbor state: `BGP state = Idle`, `Last reset 00:02:06, Notification received (OPEN Message Error/Bad Peer AS)`
+- c2 BGP summary shows neighbor 10.0.3.1 (r3) in state `Idle` with 0 prefixes received
+
+FIX: On c2, change the remote-as for the r3 neighbor to match r3's actual AS:
+```
+router bgp 65000
+ neighbor 10.0.3.2 remote-as 65002
+```
+Alternatively, on r3, change its AS to 65020 to match what c2 expects:
+```
+router bgp 65020
+```
+Either side can be corrected, but the correct fix depends on the intended AS number for Site B (65002 per the network design).[0m
+[2m14 commands, 158.9 s[0m

@@ -1,0 +1,869 @@
+[1mProblem:[0m client 10.1.1.10 cannot reach server 10.2.2.10
+
+[2mI'll systematically trace the path from client to server, checking each hop's routing and control plane. Let me start by examining the routing tables and OSPF/BGP neighbors at each router.
+
+**Step 1: Check r1 (client gateway) - routing table and OSPF status**[0m
+[36mr1# show ip route[0m
+Codes: K - kernel route, C - connected, L - local, S - static,
+       R - RIP, O - OSPF, I - IS-IS, B - BGP, E - EIGRP, N - NHRP,
+       T - Table, v - VNC, V - VNC-Direct, A - Babel, F - PBR,
+       f - OpenFabric, t - Table-Direct,
+       > - selected route, * - FIB route, q - queued, r - rejected, b - backup
+       t - trapped, o - offload failure
+
+IPv4 unicast VRF default:
+L * 1.1.1.1/32 is directly connected, lo, weight 1, 02:00:21
+C>* 1.1.1.1/32 is directly connected, lo, weight 1, 02:00:21
+O>* 2.2.2.2/32 [110/10] via 10.0.12.2, eth1, weight 1, 01:49:32
+C>* 10.0.12.0/30 is directly connected, eth1, weight 1, 02:00:21
+L>* 10.0.12.1/32 is directly connected, eth1, weight 1, 02:00:21
+C>* 10.1.1.0/24 is directly connected, eth2, weight 1, 02:00:20
+L>* 10.1.1.1/32 is directly connected, eth2, weight 1, 02:00:20
+O>* 10.2.2.0/24 [110/20] via 10.0.12.2, eth1, weight 1, 00:18:52
+C>* 172.20.20.0/24 is directly connected, eth0, weight 1, 02:00:21
+L>* 172.20.20.8/32 is directly connected, eth0, weight 1, 02:00:21
+
+[36mr2# show ip route[0m
+Codes: K - kernel route, C - connected, L - local, S - static,
+       R - RIP, O - OSPF, I - IS-IS, B - BGP, E - EIGRP, N - NHRP,
+       T - Table, v - VNC, V - VNC-Direct, A - Babel, F - PBR,
+       f - OpenFabric, t - Table-Direct,
+       > - selected route, * - FIB route, q - queued, r - rejected, b - backup
+       t - trapped, o - offload failure
+
+IPv4 unicast VRF default:
+O>* 1.1.1.1/32 [110/10] via 10.0.12.1, eth1, weight 1, 01:49:32
+L * 2.2.2.2/32 is directly connected, lo, weight 1, 02:00:20
+C>* 2.2.2.2/32 is directly connected, lo, weight 1, 02:00:20
+C>* 10.0.2.0/30 is directly connected, eth2, weight 1, 02:00:20
+L>* 10.0.2.1/32 is directly connected, eth2, weight 1, 02:00:20
+C>* 10.0.12.0/30 is directly connected, eth1, weight 1, 02:00:20
+L>* 10.0.12.2/32 is directly connected, eth1, weight 1, 02:00:20
+O>* 10.1.1.0/24 [110/20] via 10.0.12.1, eth1, weight 1, 01:49:32
+B>* 10.2.2.0/24 [20/0] via 10.0.2.2, eth2, weight 1, 00:18:52
+C>* 172.20.20.0/24 is directly connected, eth0, weight 1, 02:00:20
+L>* 172.20.20.9/32 is directly connected, eth0, weight 1, 02:00:20
+
+[2mGood - r1 has a route to 10.2.2.0/24 via r2, and r2 has a BGP route to 10.2.2.0/24 via 10.0.2.2 (c1). Let me check the core routers and r3/r4.[0m
+[36mc1# show ip route[0m
+Codes: K - kernel route, C - connected, L - local, S - static,
+       R - RIP, O - OSPF, I - IS-IS, B - BGP, E - EIGRP, N - NHRP,
+       T - Table, v - VNC, V - VNC-Direct, A - Babel, F - PBR,
+       f - OpenFabric, t - Table-Direct,
+       > - selected route, * - FIB route, q - queued, r - rejected, b - backup
+       t - trapped, o - offload failure
+
+IPv4 unicast VRF default:
+C>* 10.0.2.0/30 is directly connected, eth1, weight 1, 02:00:35
+L>* 10.0.2.2/32 is directly connected, eth1, weight 1, 02:00:35
+C>* 10.0.100.0/30 is directly connected, eth2, weight 1, 02:00:35
+L>* 10.0.100.1/32 is directly connected, eth2, weight 1, 02:00:35
+B>  10.2.2.0/24 [200/0] via 10.255.0.2 (recursive), weight 1, 00:19:07
+  *                       via 10.0.100.2, eth2, weight 1, 00:19:07
+L * 10.255.0.1/32 is directly connected, lo, weight 1, 02:00:35
+C>* 10.255.0.1/32 is directly connected, lo, weight 1, 02:00:35
+O>* 10.255.0.2/32 [110/10] via 10.0.100.2, eth2, weight 1, 02:00:20
+C>* 172.20.20.0/24 is directly connected, eth0, weight 1, 02:00:35
+L>* 172.20.20.5/32 is directly connected, eth0, weight 1, 02:00:35
+
+[36mc2# show ip route[0m
+Codes: K - kernel route, C - connected, L - local, S - static,
+       R - RIP, O - OSPF, I - IS-IS, B - BGP, E - EIGRP, N - NHRP,
+       T - Table, v - VNC, V - VNC-Direct, A - Babel, F - PBR,
+       f - OpenFabric, t - Table-Direct,
+       > - selected route, * - FIB route, q - queued, r - rejected, b - backup
+       t - trapped, o - offload failure
+
+IPv4 unicast VRF default:
+C>* 10.0.3.0/30 is directly connected, eth2, weight 1, 02:00:35
+L>* 10.0.3.1/32 is directly connected, eth2, weight 1, 02:00:35
+C>* 10.0.100.0/30 is directly connected, eth1, weight 1, 02:00:35
+L>* 10.0.100.2/32 is directly connected, eth1, weight 1, 02:00:35
+B>* 10.2.2.0/24 [20/0] via 10.0.3.2, eth2, weight 1, 00:19:07
+O>* 10.255.0.1/32 [110/10] via 10.0.100.1, eth1, weight 1, 02:00:20
+L * 10.255.0.2/32 is directly connected, lo, weight 1, 02:00:35
+C>* 10.255.0.2/32 is directly connected, lo, weight 1, 02:00:35
+C>* 172.20.20.0/24 is directly connected, eth0, weight 1, 02:00:35
+L>* 172.20.20.6/32 is directly connected, eth0, weight 1, 02:00:35
+
+[36mr3# show ip route[0m
+Codes: K - kernel route, C - connected, L - local, S - static,
+       R - RIP, O - OSPF, I - IS-IS, B - BGP, E - EIGRP, N - NHRP,
+       T - Table, v - VNC, V - VNC-Direct, A - Babel, F - PBR,
+       f - OpenFabric, t - Table-Direct,
+       > - selected route, * - FIB route, q - queued, r - rejected, b - backup
+       t - trapped, o - offload failure
+
+IPv4 unicast VRF default:
+L * 3.3.3.3/32 is directly connected, lo, weight 1, 02:00:35
+C>* 3.3.3.3/32 is directly connected, lo, weight 1, 02:00:35
+O>* 4.4.4.4/32 [110/10] via 10.0.34.2, eth2, weight 1, 00:19:07
+C>* 10.0.3.0/30 is directly connected, eth1, weight 1, 02:00:35
+L>* 10.0.3.2/32 is directly connected, eth1, weight 1, 02:00:35
+C>* 10.0.34.0/30 is directly connected, eth2, weight 1, 02:00:35
+L>* 10.0.34.1/32 is directly connected, eth2, weight 1, 02:00:35
+O>* 10.2.2.0/24 [110/20] via 10.0.34.2, eth2, weight 1, 00:19:07
+C>* 172.20.20.0/24 is directly connected, eth0, weight 1, 02:00:36
+L>* 172.20.20.2/32 is directly connected, eth0, weight 1, 02:00:36
+
+[2mI can see the routing looks like it should work. Let me check r4 and also verify the BGP sessions and OSPF adjacencies more carefully.[0m
+[36mr4# show ip route[0m
+Codes: K - kernel route, C - connected, L - local, S - static,
+       R - RIP, O - OSPF, I - IS-IS, B - BGP, E - EIGRP, N - NHRP,
+       T - Table, v - VNC, V - VNC-Direct, A - Babel, F - PBR,
+       f - OpenFabric, t - Table-Direct,
+       > - selected route, * - FIB route, q - queued, r - rejected, b - backup
+       t - trapped, o - offload failure
+
+IPv4 unicast VRF default:
+O>* 3.3.3.3/32 [110/10] via 10.0.34.1, eth1, weight 1, 00:19:22
+L * 4.4.4.4/32 is directly connected, lo, weight 1, 02:00:50
+C>* 4.4.4.4/32 is directly connected, lo, weight 1, 02:00:50
+C>* 10.0.34.0/30 is directly connected, eth1, weight 1, 02:00:50
+L>* 10.0.34.2/32 is directly connected, eth1, weight 1, 02:00:50
+C>* 10.2.2.0/24 is directly connected, eth2, weight 1, 02:00:50
+L>* 10.2.2.1/32 is directly connected, eth2, weight 1, 02:00:50
+C>* 172.20.20.0/24 is directly connected, eth0, weight 1, 02:00:50
+L>* 172.20.20.3/32 is directly connected, eth0, weight 1, 02:00:50
+
+[36mr2# show ip bgp summary[0m
+IPv4 Unicast Summary:
+BGP router identifier 2.2.2.2, local AS number 65001 VRF default vrf-id 0
+BGP table version 22
+RIB entries 2, using 320 bytes of memory
+Peers 1, using 23 KiB of memory
+
+Neighbor        V         AS   MsgRcvd   MsgSent   TblVer  InQ OutQ  Up/Down State/PfxRcd   PfxSnt Desc
+10.0.2.2        4      65000       150       138       22    0    0 02:00:49            1        0 c1-core
+
+Total number of neighbors 1
+
+[36mr3# show ip bgp summary[0m
+IPv4 Unicast Summary:
+BGP router identifier 3.3.3.3, local AS number 65002 VRF default vrf-id 0
+BGP table version 23
+RIB entries 1, using 160 bytes of memory
+Peers 1, using 23 KiB of memory
+
+Neighbor        V         AS   MsgRcvd   MsgSent   TblVer  InQ OutQ  Up/Down State/PfxRcd   PfxSnt Desc
+10.0.3.1        4      65000       167       161       23    0    0 01:42:01            0        1 c2-core
+
+Total number of neighbors 1
+
+[2mInteresting! r3 is only sending 1 prefix to c2 and receiving 0 prefixes. Let me check the BGP details more carefully.[0m
+[36mr3# show ip bgp[0m
+BGP table version is 23, local router ID is 3.3.3.3, vrf id 0
+Default local pref 100, local AS 65002
+Status codes:  s suppressed, d damped, h history, u unsorted, * valid, > best, = multipath,
+               i internal, r RIB-failure, S Stale, R Removed
+Nexthop codes: @NNN nexthop's vrf id, < announce-nh-self
+Origin codes:  i - IGP, e - EGP, ? - incomplete
+RPKI validation codes: V valid, I invalid, N Not found
+
+     Network          Next Hop            Metric LocPrf Weight Path
+ *>  10.2.2.0/24      0.0.0.0                  0         32768 i
+
+Displayed 1 routes and 1 total paths
+
+[36mc2# show ip bgp summary[0m
+IPv4 Unicast Summary:
+BGP router identifier 10.255.0.2, local AS number 65000 VRF default vrf-id 0
+BGP table version 23
+RIB entries 1, using 160 bytes of memory
+Peers 2, using 46 KiB of memory
+
+Neighbor        V         AS   MsgRcvd   MsgSent   TblVer  InQ OutQ  Up/Down State/PfxRcd   PfxSnt Desc
+10.0.3.2        4      65002       153       165       23    0    0 01:42:15            1        1 r3-site-b
+10.255.0.1      4      65000       135       138       22    0    0 02:00:49            0        1 c1-core
+
+Total number of neighbors 2
+
+[2mNow I see the issue. r3 has 10.2.2.0/24 in its BGP table (originating it with weight 32768), and it's sending it to c2. But let me check what r3 is advertising to c2 and what c2 is doing with it. Let me also check the return path - does r3 know how to reach 10.1.1.0/24?[0m
+[36mr3# show ip bgp neighbors 10.0.3.1 advertised-routes[0m
+BGP table version is 23, local router ID is 3.3.3.3, vrf id 0
+Default local pref 100, local AS 65002
+Status codes:  s suppressed, d damped, h history, u unsorted, * valid, > best, = multipath,
+               i internal, r RIB-failure, S Stale, R Removed
+Nexthop codes: @NNN nexthop's vrf id, < announce-nh-self
+Origin codes:  i - IGP, e - EGP, ? - incomplete
+RPKI validation codes: V valid, I invalid, N Not found
+
+     Network          Next Hop            Metric LocPrf Weight Path
+ *>  10.2.2.0/24      0.0.0.0                  0             0 i
+
+Total number of prefixes 1, total number of paths 1
+
+[36mr2# show ip bgp neighbors 10.0.2.2 routes[0m
+BGP table version is 22, local router ID is 2.2.2.2, vrf id 0
+Default local pref 100, local AS 65001
+Status codes:  s suppressed, d damped, h history, u unsorted, * valid, > best, = multipath,
+               i internal, r RIB-failure, S Stale, R Removed
+Nexthop codes: @NNN nexthop's vrf id, < announce-nh-self
+Origin codes:  i - IGP, e - EGP, ? - incomplete
+RPKI validation codes: V valid, I invalid, N Not found
+
+     Network          Next Hop            Metric LocPrf Weight Path
+ *>  10.2.2.0/24      10.0.2.2                               0 65000 65002 i
+
+Displayed 1 routes and 2 total paths
+
+[2mOK so r2 has the route to 10.2.2.0/24 via BGP. Now let me check the return path - does r3 know how to get back to 10.1.1.0/24? Let me check if r3 has a route to 10.1.1.0/24.[0m
+[36mr3# show ip route 10.1.1.0/24[0m
+% Network not in table
+
+[36mr3# show ip bgp 10.1.1.0/24[0m
+% Network not in table
+
+[2mThere it is! r3 has no route to 10.1.1.0/24. Let me check what r3 is receiving from c2 and what r2 is advertising.[0m
+[36mr3# show ip bgp neighbors 10.0.3.1 routes[0m
+(no output)
+
+[36mr2# show ip bgp neighbors 10.0.2.2 advertised-routes[0m
+(no output)
+
+[36mr2# show ip bgp[0m
+BGP table version is 22, local router ID is 2.2.2.2, vrf id 0
+Default local pref 100, local AS 65001
+Status codes:  s suppressed, d damped, h history, u unsorted, * valid, > best, = multipath,
+               i internal, r RIB-failure, S Stale, R Removed
+Nexthop codes: @NNN nexthop's vrf id, < announce-nh-self
+Origin codes:  i - IGP, e - EGP, ? - incomplete
+RPKI validation codes: V valid, I invalid, N Not found
+
+     Network          Next Hop            Metric LocPrf Weight Path
+ *>  10.1.1.0/24      0.0.0.0                  0         32768 i
+ *>  10.2.2.0/24      10.0.2.2                               0 65000 65002 i
+
+Displayed 2 routes and 2 total paths
+
+[2mSo r2 has 10.1.1.0/24 in its BGP table. Now the question is: is r2 redistributing 10.1.1.0/24 into OSPF so that the core routers know about it, and is the core redistributing it to r3? Let me check the OSPF database on the core and r3.[0m
+[36mr3# show ip ospf database[0m
+OSPF Router with ID (3.3.3.3)
+
+                Router Link States (Area 0.0.0.0)
+
+Link ID         ADV Router      Age  Seq#       CkSum  Link count
+3.3.3.3        3.3.3.3         1257 0x8000000a 0xaae0 3
+4.4.4.4        4.4.4.4         1222 0x80000009 0x7ce0 4
+
+[36mc2# show ip route 10.1.1.0/24[0m
+% Network not in table
+
+[36mc2# show ip bgp[0m
+BGP table version is 23, local router ID is 10.255.0.2, vrf id 0
+Default local pref 100, local AS 65000
+Status codes:  s suppressed, d damped, h history, u unsorted, * valid, > best, = multipath,
+               i internal, r RIB-failure, S Stale, R Removed
+Nexthop codes: @NNN nexthop's vrf id, < announce-nh-self
+Origin codes:  i - IGP, e - EGP, ? - incomplete
+RPKI validation codes: V valid, I invalid, N Not found
+
+     Network          Next Hop            Metric LocPrf Weight Path
+ *>  10.2.2.0/24      10.0.3.2                 0             0 65002 i
+
+Displayed 1 routes and 1 total paths
+
+[2mNow I see the problem clearly. c2 only has 10.2.2.0/24 in its BGP table but does NOT have 10.1.1.0/24. Let me check c1's BGP table.[0m
+[36mc1# show ip bgp[0m
+BGP table version is 27, local router ID is 10.255.0.1, vrf id 0
+Default local pref 100, local AS 65000
+Status codes:  s suppressed, d damped, h history, u unsorted, * valid, > best, = multipath,
+               i internal, r RIB-failure, S Stale, R Removed
+Nexthop codes: @NNN nexthop's vrf id, < announce-nh-self
+Origin codes:  i - IGP, e - EGP, ? - incomplete
+RPKI validation codes: V valid, I invalid, N Not found
+
+     Network          Next Hop            Metric LocPrf Weight Path
+ *>i 10.2.2.0/24      10.255.0.2               0    100      0 65002 i
+
+Displayed 1 routes and 1 total paths
+
+[36mc1# show ip bgp summary[0m
+IPv4 Unicast Summary:
+BGP router identifier 10.255.0.1, local AS number 65000 VRF default vrf-id 0
+BGP table version 27
+RIB entries 1, using 160 bytes of memory
+Peers 2, using 46 KiB of memory
+
+Neighbor        V         AS   MsgRcvd   MsgSent   TblVer  InQ OutQ  Up/Down State/PfxRcd   PfxSnt Desc
+10.0.2.1        4      65001       139       152       27    0    0 02:02:54            0        1 r2-site-a
+10.255.0.2      4      65000       141       139       27    0    0 02:02:40            1        0 c2-core
+
+Total number of neighbors 2
+
+[2mNow I see the issue! c1 is receiving 0 prefixes from r2 (10.0.2.1). r2 has 10.1.1.0/24 in its BGP table but it's not being advertised to c1. Let me check the BGP configuration on r2.[0m
+[36mr2# show running-config[0m
+Building configuration...
+
+Current configuration:
+!
+frr version 10.7.1_git
+frr defaults traditional
+hostname r2
+log file /tmp/frr.log informational
+service integrated-vtysh-config
+!
+ip prefix-list SITE-A-OUT seq 5 permit 10.1.0.0/16
+!
+interface eth1
+ ip address 10.0.12.2/30
+ ip ospf area 0
+ ip ospf network point-to-point
+exit
+!
+interface eth2
+ ip address 10.0.2.1/30
+exit
+!
+interface lo
+ ip address 2.2.2.2/32
+ ip ospf area 0
+exit
+!
+router bgp 65001
+ bgp router-id 2.2.2.2
+ no bgp ebgp-requires-policy
+ neighbor 10.0.2.2 remote-as 65000
+ neighbor 10.0.2.2 description c1-core
+ !
+ address-family ipv4 unicast
+  network 10.1.1.0/24
+  neighbor 10.0.2.2 prefix-list SITE-A-OUT out
+ exit-address-family
+exit
+!
+router ospf
+ ospf router-id 2.2.2.2
+ redistribute bgp
+exit
+!
+end
+
+[36mr2# show ip prefix-list SITE-A-OUT[0m
+ZEBRA: ip prefix-list SITE-A-OUT: 1 entries
+   seq 5 permit 10.1.0.0/16
+OSPF: ip prefix-list SITE-A-OUT: 1 entries
+   seq 5 permit 10.1.0.0/16
+BGP: ip prefix-list SITE-A-OUT: 1 entries
+   seq 5 permit 10.1.0.0/16
+
+[2mThe prefix-list `SITE-A-OUT` permits 10.1.0.0/16, which should include 10.1.1.0/24. But c1 is receiving 0 prefixes from r2. Let me check if the BGP session is actually established and what's happening.[0m
+[36mr2# show ip bgp neighbors 10.0.2.2[0m
+BGP neighbor is 10.0.2.2, remote AS 65000, local AS 65001, external link
+  Local Role: undefined
+  Remote Role: undefined
+ Description: c1-core
+Hostname: c1
+  BGP version 4, remote router ID 10.255.0.1, local router ID 2.2.2.2
+  BGP state = Established, up for 02:03:35
+  Last read 00:00:35, Last write 00:00:35
+  Hold time is 180 seconds, keepalive interval is 60 seconds
+  Configured hold time is 180 seconds, keepalive interval is 60 seconds
+  Configured tcp-mss is 0, synced tcp-mss is 1448
+  Configured conditional advertisements interval is 60 seconds
+  Neighbor capabilities:
+    4 Byte AS: advertised and received
+    Extended Message: advertised and received
+    AddPath:
+      IPv4 Unicast: RX advertised and received
+    Paths-Limit:
+      IPv4 Unicast: advertised (0) and received (0)
+    Long-lived Graceful Restart: advertised and received
+      Address families by peer:
+    Route refresh: advertised and received
+    Enhanced Route Refresh: advertised and received
+    Address Family IPv4 Unicast: advertised and received
+    Hostname Capability: advertised (name: r2,domain name: n/a) received (name: c1,domain name: n/a)
+    Version Capability: not advertised not received
+    Link-Local Next Hop Capability: not advertised not received
+    Graceful Restart Capability: advertised and received
+      Remote Restart timer is 120 seconds
+      Address families by peer:
+            Graceful Restart Capability: advertised and received
+      Remote Restart timer is 120 seconds
+      Peer has restarted (R-bit is set)
+      Peer has restarted (N-bit is set)
+      Address families by peer:
+        none
+  Graceful restart information:
+    End-of-RIB send: IPv4 Unicast
+    End-of-RIB received: IPv4 Unicast
+    Local GR Mode: Helper*
+    Remote GR Mode: Helper
+
+    R bit: True
+    N bit: True
+    Timers:
+      Configured Restart Time(sec): 120
+      Received Restart Time(sec): 120
+      Configured LLGR Stale Path Time(sec): 0
+    IPv4 Unicast:
+      F bit: False
+      End-of-RIB sent: Yes
+      End-of-RIB sent after update: No
+      End-of-RIB received: Yes
+      Timers:
+        Configured Stale Path Time(sec): 360
+        LLGR Stale Path Time(sec): 0
+  Message statistics:
+    Inq depth is 0
+    Outq depth is 0
+                         Sent       Rcvd
+    Opens:                  2          1
+    Notifications:          0          0
+    Updates:               15         28
+    Keepalives:           124        124
+    Route Refresh:          0          0
+    Capability:             0          0
+    Total:                141        153
+
+  Prefix statistics:
+    Inbound filtered: 0
+    AS-PATH loop: 6
+    Originator loop: 0
+    Cluster loop: 0
+    Invalid next-hop: 0
+    Withdrawn: 0
+    Attributes discarded: 0
+
+  Minimum time between advertisement runs is 0 seconds
+  Update delay timer is 0 seconds (remaining: 0)
+
+ For address family: IPv4 Unicast
+  Update group 1, subgroup 1
+  Packet Queue length 0
+  Community attribute sent to this neighbor(all)
+  Outbound path policy configured
+  Outgoing update prefix filter list is *SITE-A-OUT
+  1 accepted, 0 sent prefixes, 0 received duplicates
+
+  Connections established 1; dropped 0
+  Last reset 02:03:36,  No path to specified Neighbor (n/a)
+  External BGP neighbor may be up to 1 hops away.
+Local host: 10.0.2.1, Local port: 179
+Foreign host: 10.0.2.2, Foreign port: 55090
+Nexthop: 10.0.2.1
+Nexthop global: fe80::a8c1:abff:fe57:8ec4
+Nexthop local: fe80::a8c1:abff:fe57:8ec4
+BGP connection: shared network
+BGP Connect Retry Timer in Seconds: 30
+Estimated round trip time: 11 ms
+Read thread: on  Write thread: on  FD used: 30
+
+[2mThis is very revealing! Look at the prefix statistics:
+- "1 accepted, 0 sent prefixes, 0 received duplicates"
+
+The prefix-list is accepting 10.1.1.0/24 but sending 0 prefixes. Let me check if there's an issue with the network statement or the prefix-list matching.[0m
+[36mr2# show ip bgp neighbors 10.0.2.2 advertised-routes[0m
+(no output)
+
+[36mr2# show ip bgp neighbors 10.0.2.2 routes[0m
+BGP table version is 22, local router ID is 2.2.2.2, vrf id 0
+Default local pref 100, local AS 65001
+Status codes:  s suppressed, d damped, h history, u unsorted, * valid, > best, = multipath,
+               i internal, r RIB-failure, S Stale, R Removed
+Nexthop codes: @NNN nexthop's vrf id, < announce-nh-self
+Origin codes:  i - IGP, e - EGP, ? - incomplete
+RPKI validation codes: V valid, I invalid, N Not found
+
+     Network          Next Hop            Metric LocPrf Weight Path
+ *>  10.2.2.0/24      10.0.2.2                               0 65000 65002 i
+
+Displayed 1 routes and 2 total paths
+
+[2mWait - the "routes" command shows what r2 received from c2, not what it sent. Let me look at this differently. The BGP neighbor output says "1 accepted, 0 sent prefixes" - this means the prefix-list is filtering the route out. But the prefix-list `permit 10.1.0.0/16` should match 10.1.1.0/24.
+
+Let me check if there's a more specific issue. Let me look at the r2 BGP configuration more carefully and check what's in the routing table.[0m
+[36mr2# show ip bgp 10.1.1.0/24[0m
+BGP routing table entry for 10.1.1.0/24, version 14
+Paths: (1 available, best #1, table default)
+  Not advertised to any peer
+  Local
+    0.0.0.0 (metric 20) from 0.0.0.0 (2.2.2.2)
+      Origin IGP, metric 0, weight 32768, valid, sourced, local, best (First path received)
+      Last update: Sat Dec 19 01:54:22 2026
+    Characteristics:
+      BGPID: 2.2.2.2
+
+[2m**"Not advertised to any peer"** - this is the key finding. The route 10.1.1.0/24 is in r2's BGP table but is NOT being advertised to c1. The prefix-list says "1 accepted, 0 sent prefixes."
+
+Let me check if there's something wrong with the prefix-list. The prefix-list `permit 10.1.0.0/16` should match 10.1.1.0/24. But wait - maybe the issue is that the prefix-list is too specific. Let me check the exact prefix-list configuration.[0m
+[36mr2# show ip prefix-list[0m
+ZEBRA: ip prefix-list SITE-A-OUT: 1 entries
+   seq 5 permit 10.1.0.0/16
+OSPF: ip prefix-list SITE-A-OUT: 1 entries
+   seq 5 permit 10.1.0.0/16
+BGP: ip prefix-list SITE-A-OUT: 1 entries
+   seq 5 permit 10.1.0.0/16
+
+[2mThe prefix-list `permit 10.1.0.0/16` without a `le` (less than or equal) qualifier means it only matches the exact prefix 10.1.0.0/16, NOT 10.1.1.0/24. In Cisco/FRR prefix-lists, `permit 10.1.0.0/16` matches only the exact prefix 10.1.0.0/16 (a /16 mask). It does NOT match subnets within that range.
+
+To match 10.1.1.0/24, the prefix-list would need to be `permit 10.1.0.0/16 le 24` or similar.
+
+Let me verify this understanding by checking the r3 side to see if it has the same issue.[0m
+[36mr3# show running-config[0m
+Building configuration...
+
+Current configuration:
+!
+frr version 10.7.1_git
+frr defaults traditional
+hostname r3
+log file /tmp/frr.log informational
+service integrated-vtysh-config
+!
+interface eth1
+ ip address 10.0.3.2/30
+exit
+!
+interface eth2
+ ip address 10.0.34.1/30
+ ip ospf area 0
+ ip ospf network point-to-point
+exit
+!
+interface lo
+ ip address 3.3.3.3/32
+ ip ospf area 0
+exit
+!
+router bgp 65002
+ bgp router-id 3.3.3.3
+ no bgp ebgp-requires-policy
+ neighbor 10.0.3.1 remote-as 65000
+ neighbor 10.0.3.1 description c2-core
+ !
+ address-family ipv4 unicast
+  network 10.2.2.0/24
+ exit-address-family
+exit
+!
+router ospf
+ ospf router-id 3.3.3.3
+ redistribute bgp
+exit
+!
+end
+
+[2mNow I see the difference! r3 does NOT have a prefix-list on its BGP neighbor, so it advertises 10.2.2.0/24 to c2 successfully. But r2 has a prefix-list `SITE-A-OUT` that's filtering the route.
+
+The issue is that the prefix-list `permit 10.1.0.0/16` only matches the exact prefix 10.1.0.0/16, not subnets within it. Since r2 is trying to advertise 10.1.1.0/24 (a /24 subnet), the prefix-list doesn't match it.
+
+Let me verify by checking what routes r2 is actually trying to advertise.[0m
+[36mr2# show ip bgp neighbors 10.0.2.2[0m
+BGP neighbor is 10.0.2.2, remote AS 65000, local AS 65001, external link
+  Local Role: undefined
+  Remote Role: undefined
+ Description: c1-core
+Hostname: c1
+  BGP version 4, remote router ID 10.255.0.1, local router ID 2.2.2.2
+  BGP state = Established, up for 02:05:29
+  Last read 00:00:29, Last write 00:00:29
+  Hold time is 180 seconds, keepalive interval is 60 seconds
+  Configured hold time is 180 seconds, keepalive interval is 60 seconds
+  Configured tcp-mss is 0, synced tcp-mss is 1448
+  Configured conditional advertisements interval is 60 seconds
+  Neighbor capabilities:
+    4 Byte AS: advertised and received
+    Extended Message: advertised and received
+    AddPath:
+      IPv4 Unicast: RX advertised and received
+    Paths-Limit:
+      IPv4 Unicast: advertised (0) and received (0)
+    Long-lived Graceful Restart: advertised and received
+      Address families by peer:
+    Route refresh: advertised and received
+    Enhanced Route Refresh: advertised and received
+    Address Family IPv4 Unicast: advertised and received
+    Hostname Capability: advertised (name: r2,domain name: n/a) received (name: c1,domain name: n/a)
+    Version Capability: not advertised not received
+    Link-Local Next Hop Capability: not advertised not received
+    Graceful Restart Capability: advertised and received
+      Remote Restart timer is 120 seconds
+      Address families by peer:
+            Graceful Restart Capability: advertised and received
+      Remote Restart timer is 120 seconds
+      Peer has restarted (R-bit is set)
+      Peer has restarted (N-bit is set)
+      Address families by peer:
+        none
+  Graceful restart information:
+    End-of-RIB send: IPv4 Unicast
+    End-of-RIB received: IPv4 Unicast
+    Local GR Mode: Helper*
+    Remote GR Mode: Helper
+
+    R bit: True
+    N bit: True
+    Timers:
+      Configured Restart Time(sec): 120
+      Received Restart Time(sec): 120
+      Configured LLGR Stale Path Time(sec): 0
+    IPv4 Unicast:
+      F bit: False
+      End-of-RIB sent: Yes
+      End-of-RIB sent after update: No
+      End-of-RIB received: Yes
+      Timers:
+        Configured Stale Path Time(sec): 360
+        LLGR Stale Path Time(sec): 0
+  Message statistics:
+    Inq depth is 0
+    Outq depth is 0
+                         Sent       Rcvd
+    Opens:                  2          1
+    Notifications:          0          0
+    Updates:               15         28
+    Keepalives:           126        126
+    Route Refresh:          0          0
+    Capability:             0          0
+    Total:                143        155
+
+  Prefix statistics:
+    Inbound filtered: 0
+    AS-PATH loop: 6
+    Originator loop: 0
+    Cluster loop: 0
+    Invalid next-hop: 0
+    Withdrawn: 0
+    Attributes discarded: 0
+
+  Minimum time between advertisement runs is 0 seconds
+  Update delay timer is 0 seconds (remaining: 0)
+
+ For address family: IPv4 Unicast
+  Update group 1, subgroup 1
+  Packet Queue length 0
+  Community attribute sent to this neighbor(all)
+  Outbound path policy configured
+  Outgoing update prefix filter list is *SITE-A-OUT
+  1 accepted, 0 sent prefixes, 0 received duplicates
+
+  Connections established 1; dropped 0
+  Last reset 02:05:30,  No path to specified Neighbor (n/a)
+  External BGP neighbor may be up to 1 hops away.
+Local host: 10.0.2.1, Local port: 179
+Foreign host: 10.0.2.2, Foreign port: 55090
+Nexthop: 10.0.2.1
+Nexthop global: fe80::a8c1:abff:fe57:8ec4
+Nexthop local: fe80::a8c1:abff:fe57:8ec4
+BGP connection: shared network
+BGP Connect Retry Timer in Seconds: 30
+Estimated round trip time: 10 ms
+Read thread: on  Write thread: on  FD used: 30
+
+[2mWait - it says "1 accepted, 0 sent prefixes". This is confusing. Let me re-read this. Actually, looking at this more carefully:
+
+- "1 accepted" - this likely means 1 prefix was accepted into the BGP table
+- "0 sent prefixes" - 0 prefixes were sent to the neighbor
+
+But the prefix-list `permit 10.1.0.0/16` should match 10.1.1.0/24... unless the prefix-list syntax requires a `le` or `ge` qualifier to match subnets.
+
+Actually, I need to reconsider. In Cisco/FRR prefix-lists:
+- `permit 10.1.0.0/16` matches ONLY the exact prefix 10.1.0.0/16 (a /16 network)
+- To match any subnet within 10.1.0.0/16, you need `permit 10.1.0.0/16 le 24`
+
+So the prefix-list is too restrictive - it only matches the exact /16 prefix, not the /24 subnet 10.1.1.0/24 that r2 is trying to advertise.
+
+But wait, let me double-check this. Let me look at what the actual issue might be. Let me check if there's a route-map or something else going on.[0m
+[36mr2# show ip bgp regexp .*[0m
+% Refused: only single 'show' commands are allowed.
+
+[36mr2# show ip route 10.1.1.0/24[0m
+Routing entry for 10.1.1.0/24
+  Known via "ospf", distance 110, metric 20, best
+  Last update 01:55:27 ago
+  Flags: Selected 
+  Status: Installed 
+  * 10.0.12.1, via eth1, weight 1
+
+[2mWait, that's odd. r2 has a route to 10.1.1.0/24 via OSPF, not via BGP. Let me check r2's full routing table again and understand what's happening.[0m
+[36mr2# show ip route 10.1.1.0/24[0m
+Routing entry for 10.1.1.0/24
+  Known via "ospf", distance 110, metric 20, best
+  Last update 01:55:46 ago
+  Flags: Selected 
+  Status: Installed 
+  * 10.0.12.1, via eth1, weight 1
+
+[2mOK so r2 learns 10.1.1.0/24 via OSPF from r1. Now the question is: is r2 redistributing this into BGP and then advertising it to c1?
+
+Let me check the BGP configuration on r2 more carefully. The `network 10.1.1.0/24` statement in BGP should inject the route into BGP if it exists in the routing table. And the prefix-list should allow it out.
+
+Actually, wait. Let me re-read the prefix-list output. It says "1 accepted, 0 sent prefixes". This is strange. Let me check if there's an issue with the prefix-list matching.
+
+Actually, I think I need to reconsider the prefix-list syntax. In FRR/Cisco:
+- `ip prefix-list SITE-A-OUT seq 5 permit 10.1.0.0/16` - this matches ONLY the exact prefix 10.1.0.0/16
+- To match 10.1.1.0/24, you would need `ip prefix-list SITE-A-OUT seq 5 permit 10.1.0.0/16 le 24`
+
+So the prefix-list is filtering out 10.1.1.0/24 because it only matches the exact /16 prefix, not subnets within it.
+
+Let me verify this is the root cause by checking if there are any other issues.[0m
+[36mr2# show ip bgp neighbors 10.0.2.2 received-routes[0m
+% Inbound soft reconfiguration not enabled
+
+[36mc1# show ip bgp neighbors 10.0.2.1 routes[0m
+(no output)
+
+[36mc1# show ip bgp[0m
+BGP table version is 27, local router ID is 10.255.0.1, vrf id 0
+Default local pref 100, local AS 65000
+Status codes:  s suppressed, d damped, h history, u unsorted, * valid, > best, = multipath,
+               i internal, r RIB-failure, S Stale, R Removed
+Nexthop codes: @NNN nexthop's vrf id, < announce-nh-self
+Origin codes:  i - IGP, e - EGP, ? - incomplete
+RPKI validation codes: V valid, I invalid, N Not found
+
+     Network          Next Hop            Metric LocPrf Weight Path
+ *>i 10.2.2.0/24      10.255.0.2               0    100      0 65002 i
+
+Displayed 1 routes and 1 total paths
+
+[2mSo c1 only has 10.2.2.0/24 in its BGP table, not 10.1.1.0/24. This confirms that r2 is not successfully advertising 10.1.1.0/24 to c1.
+
+Now let me check the return path. Does r3 know how to reach 10.1.1.0/24?[0m
+[36mr3# show ip route 10.1.1.0/24[0m
+% Network not in table
+
+[36mr3# show ip bgp[0m
+BGP table version is 23, local router ID is 3.3.3.3, vrf id 0
+Default local pref 100, local AS 65002
+Status codes:  s suppressed, d damped, h history, u unsorted, * valid, > best, = multipath,
+               i internal, r RIB-failure, S Stale, R Removed
+Nexthop codes: @NNN nexthop's vrf id, < announce-nh-self
+Origin codes:  i - IGP, e - EGP, ? - incomplete
+RPKI validation codes: V valid, I invalid, N Not found
+
+     Network          Next Hop            Metric LocPrf Weight Path
+ *>  10.2.2.0/24      0.0.0.0                  0         32768 i
+
+Displayed 1 routes and 1 total paths
+
+[2mSo r3 only has 10.2.2.0/24 in its BGP table, not 10.1.1.0/24. This means the return path is also broken.
+
+Let me check what routes c2 is advertising to r3.[0m
+[36mc2# show ip bgp neighbors 10.0.3.2 routes[0m
+BGP table version is 23, local router ID is 10.255.0.2, vrf id 0
+Default local pref 100, local AS 65000
+Status codes:  s suppressed, d damped, h history, u unsorted, * valid, > best, = multipath,
+               i internal, r RIB-failure, S Stale, R Removed
+Nexthop codes: @NNN nexthop's vrf id, < announce-nh-self
+Origin codes:  i - IGP, e - EGP, ? - incomplete
+RPKI validation codes: V valid, I invalid, N Not found
+
+     Network          Next Hop            Metric LocPrf Weight Path
+ *>  10.2.2.0/24      10.0.3.2                 0             0 65002 i
+
+Displayed 1 routes and 1 total paths
+
+[36mc2# show ip bgp[0m
+BGP table version is 23, local router ID is 10.255.0.2, vrf id 0
+Default local pref 100, local AS 65000
+Status codes:  s suppressed, d damped, h history, u unsorted, * valid, > best, = multipath,
+               i internal, r RIB-failure, S Stale, R Removed
+Nexthop codes: @NNN nexthop's vrf id, < announce-nh-self
+Origin codes:  i - IGP, e - EGP, ? - incomplete
+RPKI validation codes: V valid, I invalid, N Not found
+
+     Network          Next Hop            Metric LocPrf Weight Path
+ *>  10.2.2.0/24      10.0.3.2                 0             0 65002 i
+
+Displayed 1 routes and 1 total paths
+
+[2mSo c2 only has 10.2.2.0/24, not 10.1.1.0/24. This confirms the issue is on the r2 side - it's not advertising 10.1.1.0/24 to the core.
+
+Now let me check the OSPF side. The problem description says "Each site edge router (r2, r3) advertises its site LAN to the core with BGP and redistributes BGP into OSPF." But I need to understand the full picture.
+
+Let me check if there's a route for 10.1.1.0/24 in the core routers' routing tables.[0m
+[36mc1# show ip route 10.1.1.0/24[0m
+% Network not in table
+
+[36mc2# show ip route 10.1.1.0/24[0m
+% Network not in table
+
+[2mPerfect! Now I have the full picture. Neither c1 nor c2 has a route to 10.1.1.0/24. This means:
+
+1. r2 is not successfully advertising 10.1.1.0/24 to the core via BGP
+2. The core routers don't have a route to 10.1.1.0/24
+3. Therefore, r3 and r4 don't know how to reach 10.1.1.0/24
+
+The root cause is on r2. The prefix-list `SITE-A-OUT` is configured as `permit 10.1.0.0/16` without a `le` qualifier, which means it only matches the exact prefix 10.1.0.0/16, not subnets within it like 10.1.1.0/24.
+
+Let me verify this by checking the prefix-list syntax one more time.[0m
+[36mr2# show ip prefix-list SITE-A-OUT[0m
+ZEBRA: ip prefix-list SITE-A-OUT: 1 entries
+   seq 5 permit 10.1.0.0/16
+OSPF: ip prefix-list SITE-A-OUT: 1 entries
+   seq 5 permit 10.1.0.0/16
+BGP: ip prefix-list SITE-A-OUT: 1 entries
+   seq 5 permit 10.1.0.0/16
+
+[2mNow I'm confident. The prefix-list `permit 10.1.0.0/16` matches only the exact prefix 10.1.0.0/16 (a /16 network). It does NOT match 10.1.1.0/24 because that's a different prefix (a /24 subnet within the 10.1.0.0/16 range).
+
+To match 10.1.1.0/24, the prefix-list would need to be:
+- `permit 10.1.0.0/16 le 24` (match any prefix from 10.1.0.0/16 with a prefix length less than or equal to 24), or
+- `permit 10.1.1.0/24` (match the exact prefix 10.1.1.0/24)
+
+Let me verify this is the issue by checking if there are any other routes that should be advertised.[0m
+[36mr2# show ip route[0m
+Codes: K - kernel route, C - connected, L - local, S - static,
+       R - RIP, O - OSPF, I - IS-IS, B - BGP, E - EIGRP, N - NHRP,
+       T - Table, v - VNC, V - VNC-Direct, A - Babel, F - PBR,
+       f - OpenFabric, t - Table-Direct,
+       > - selected route, * - FIB route, q - queued, r - rejected, b - backup
+       t - trapped, o - offload failure
+
+IPv4 unicast VRF default:
+O>* 1.1.1.1/32 [110/10] via 10.0.12.1, eth1, weight 1, 01:59:52
+L * 2.2.2.2/32 is directly connected, lo, weight 1, 02:10:40
+C>* 2.2.2.2/32 is directly connected, lo, weight 1, 02:10:40
+C>* 10.0.2.0/30 is directly connected, eth2, weight 1, 02:10:40
+L>* 10.0.2.1/32 is directly connected, eth2, weight 1, 02:10:40
+C>* 10.0.12.0/30 is directly connected, eth1, weight 1, 02:10:40
+L>* 10.0.12.2/32 is directly connected, eth1, weight 1, 02:10:40
+O>* 10.1.1.0/24 [110/20] via 10.0.12.1, eth1, weight 1, 01:59:52
+B>* 10.2.2.0/24 [20/0] via 10.0.2.2, eth2, weight 1, 00:29:12
+C>* 172.20.20.0/24 is directly connected, eth0, weight 1, 02:10:40
+L>* 172.20.20.9/32 is directly connected, eth0, weight 1, 02:10:40
+
+[2mOK so r2 has 10.1.1.0/24 in its routing table (learned via OSPF from r1). The BGP configuration has `network 10.1.1.0/24` which should inject this into BGP. And the prefix-list should allow it out.
+
+But the prefix-list is filtering it out because `permit 10.1.0.0/16` only matches the exact prefix 10.1.0.0/16, not 10.1.1.0/24.
+
+Let me do one final check to confirm this is the issue.[0m
+[36mr2# show ip bgp[0m
+BGP table version is 22, local router ID is 2.2.2.2, vrf id 0
+Default local pref 100, local AS 65001
+Status codes:  s suppressed, d damped, h history, u unsorted, * valid, > best, = multipath,
+               i internal, r RIB-failure, S Stale, R Removed
+Nexthop codes: @NNN nexthop's vrf id, < announce-nh-self
+Origin codes:  i - IGP, e - EGP, ? - incomplete
+RPKI validation codes: V valid, I invalid, N Not found
+
+     Network          Next Hop            Metric LocPrf Weight Path
+ *>  10.1.1.0/24      0.0.0.0                  0         32768 i
+ *>  10.2.2.0/24      10.0.2.2                               0 65000 65002 i
+
+Displayed 2 routes and 2 total paths
+
+
+[32mPerfect! Now I have all the evidence I need.
+
+## Summary
+
+**r2 has 10.1.1.0/24 in its BGP table** (weight 32768, meaning it's locally originated), but the BGP neighbor output showed "1 accepted, 0 sent prefixes" - meaning the prefix-list is filtering it out.
+
+The prefix-list `SITE-A-OUT` is configured as `permit 10.1.0.0/16` without a `le` qualifier. In Cisco/FRR prefix-list syntax, this matches ONLY the exact prefix 10.1.0.0/16, not subnets within it like 10.1.1.0/24.
+
+Therefore, r2 is not advertising 10.1.1.0/24 to c1, which means the core routers don't have a route to 10.1.1.0/24, which means r3 and r4 don't know how to reach the client network.
+
+ROOT CAUSE: r2's outbound prefix-list SITE-A-OUT is configured as "permit 10.1.0.0/16" without a "le" qualifier, which matches only the exact /16 prefix and not the /24 subnet 10.1.1.0/24, preventing r2 from advertising the client LAN to the core.
+
+EVIDENCE: 
+- r2 BGP neighbor output shows "1 accepted, 0 sent prefixes" for the SITE-A-OUT filter
+- r2 BGP table shows 10.1.1.0/24 with weight 32768 (locally originated) but "Not advertised to any peer"
+- c1 and c2 routing tables show no route to 10.1.1.0/24
+- r3 routing table shows no route to 10.1.1.0/24
+
+FIX: Change the prefix-list on r2 from "ip prefix-list SITE-A-OUT seq 5 permit 10.1.0.0/16" to "ip prefix-list SITE-A-OUT seq 5 permit 10.1.0.0/16 le 24" to match all subnets within the 10.1.0.0/16 range, including 10.1.1.0/24.[0m
+[2m46 commands, 702.4 s[0m

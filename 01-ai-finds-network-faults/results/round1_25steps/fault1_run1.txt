@@ -1,0 +1,353 @@
+[1mProblem:[0m client 10.1.1.10 cannot reach server 10.2.2.10
+
+[2mI'll systematically trace the path from client to server, checking each hop's routing and control plane. Let me start by examining the routing tables and OSPF/BGP neighbor states on each router.
+
+**Step 1: Check r1 (client gateway) - routing and interfaces**[0m
+[36mr1# show ip route[0m
+Codes: K - kernel route, C - connected, L - local, S - static,
+       R - RIP, O - OSPF, I - IS-IS, B - BGP, E - EIGRP, N - NHRP,
+       T - Table, v - VNC, V - VNC-Direct, A - Babel, F - PBR,
+       f - OpenFabric, t - Table-Direct,
+       > - selected route, * - FIB route, q - queued, r - rejected, b - backup
+       t - trapped, o - offload failure
+
+IPv4 unicast VRF default:
+L * 1.1.1.1/32 is directly connected, lo, weight 1, 00:04:35
+C>* 1.1.1.1/32 is directly connected, lo, weight 1, 00:04:35
+C>* 10.0.12.0/30 is directly connected, eth1, weight 1, 00:04:35
+L>* 10.0.12.1/32 is directly connected, eth1, weight 1, 00:04:35
+C>* 10.1.1.0/24 is directly connected, eth2, weight 1, 00:04:34
+L>* 10.1.1.1/32 is directly connected, eth2, weight 1, 00:04:34
+C>* 172.20.20.0/24 is directly connected, eth0, weight 1, 00:04:35
+L>* 172.20.20.8/32 is directly connected, eth0, weight 1, 00:04:35
+
+[36mr1# show ip ospf neighbor[0m
+Neighbor ID     Pri State           Up Time         Dead Time Address         Interface                        RXmtL RqstL DBsmL
+2.2.2.2           1 Exchange/-      9.345s            30.688s 10.0.12.2       eth1:10.0.12.1                       0     0     0
+
+[2mr1 has no default route or route to 10.2.2.0/24. Let me check r2's routing to see if it has the path.[0m
+[36mr2# show ip route[0m
+Codes: K - kernel route, C - connected, L - local, S - static,
+       R - RIP, O - OSPF, I - IS-IS, B - BGP, E - EIGRP, N - NHRP,
+       T - Table, v - VNC, V - VNC-Direct, A - Babel, F - PBR,
+       f - OpenFabric, t - Table-Direct,
+       > - selected route, * - FIB route, q - queued, r - rejected, b - backup
+       t - trapped, o - offload failure
+
+IPv4 unicast VRF default:
+L * 2.2.2.2/32 is directly connected, lo, weight 1, 00:04:39
+C>* 2.2.2.2/32 is directly connected, lo, weight 1, 00:04:39
+C>* 10.0.2.0/30 is directly connected, eth2, weight 1, 00:04:39
+L>* 10.0.2.1/32 is directly connected, eth2, weight 1, 00:04:39
+C>* 10.0.12.0/30 is directly connected, eth1, weight 1, 00:04:39
+L>* 10.0.12.2/32 is directly connected, eth1, weight 1, 00:04:39
+B>* 10.2.2.0/24 [20/0] via 10.0.2.2, eth2, weight 1, 00:03:03
+C>* 172.20.20.0/24 is directly connected, eth0, weight 1, 00:04:39
+L>* 172.20.20.9/32 is directly connected, eth0, weight 1, 00:04:39
+
+[36mr2# show ip bgp summary[0m
+IPv4 Unicast Summary:
+BGP router identifier 2.2.2.2, local AS number 65001 VRF default vrf-id 0
+BGP table version 13
+RIB entries 2, using 320 bytes of memory
+Peers 1, using 23 KiB of memory
+
+Neighbor        V         AS   MsgRcvd   MsgSent   TblVer  InQ OutQ  Up/Down State/PfxRcd   PfxSnt Desc
+10.0.2.2        4      65000        22        17       13    0    0 00:04:38            1        0 c1-core
+
+Total number of neighbors 1
+
+[2mr2 has a BGP route to 10.2.2.0/24 via c1. But r1 doesn't have a route to 10.2.2.0/24. Let me check if r2 is redistributing BGP into OSPF.[0m
+[36mr2# show ip ospf database external[0m
+OSPF Router with ID (2.2.2.2)
+
+                AS External Link States 
+
+  LS age: 30
+  Options: 0x2  : *|-|-|-|-|-|E|-
+  LS Flags: 0xb  
+  LS Type: AS-external-LSA
+  Link State ID: 10.2.2.0 (External Network Number)
+  Advertising Router: 2.2.2.2
+  LS Seq Number: 80000001
+  Checksum: 0xbee9
+  Length: 36
+
+  Network Mask: /24
+        Metric Type: 2 (Larger than any link state path)
+        TOS: 0
+        Metric: 20
+        Forward Address: 0.0.0.0
+        External Route Tag: 0
+
+[36mr1# show ip ospf database[0m
+OSPF Router with ID (1.1.1.1)
+
+                Router Link States (Area 0.0.0.0)
+
+Link ID         ADV Router      Age  Seq#       CkSum  Link count
+1.1.1.1        1.1.1.1           30 0x80000007 0x509d 3
+
+[2mInteresting! r2 has an external LSA for 10.2.2.0/24, but r1's OSPF database only shows Router LSA types. Let me check r1's full OSPF database.[0m
+[36mr1# show ip ospf database external[0m
+OSPF Router with ID (1.1.1.1)
+
+                AS External Link States
+
+[36mr1# show ip ospf database router[0m
+OSPF Router with ID (1.1.1.1)
+
+
+                Router Link States (Area 0.0.0.0)
+
+  LS age: 37
+  Options: 0x2  : *|-|-|-|-|-|E|-
+  LS Flags: 0x3  
+  Flags: 0x0
+  LS Type: router-LSA
+  Link State ID: 1.1.1.1 
+  Advertising Router: 1.1.1.1
+  LS Seq Number: 80000007
+  Checksum: 0x509d
+  Length: 60
+
+   Number of Links: 3
+
+    Link connected to: Stub Network
+     (Link ID) Net: 1.1.1.1
+     (Link Data) Network Mask: 255.255.255.255
+      Number of TOS metrics: 0
+       TOS 0 Metric: 0
+
+    Link connected to: Stub Network
+     (Link ID) Net: 10.0.12.0
+     (Link Data) Network Mask: 255.255.255.252
+      Number of TOS metrics: 0
+       TOS 0 Metric: 10
+
+    Link connected to: Stub Network
+     (Link ID) Net: 10.1.1.0
+     (Link Data) Network Mask: 255.255.255.0
+      Number of TOS metrics: 0
+       TOS 0 Metric: 10
+
+[2mr1 has NO external LSAs in its OSPF database, meaning r2 is not properly flooding the external route into OSPF area 0. Let me check r2's OSPF configuration and neighbor relationships.[0m
+[36mr2# show ip ospf neighbor[0m
+Neighbor ID     Pri State           Up Time         Dead Time Address         Interface                        RXmtL RqstL DBsmL
+1.1.1.1           1 ExStart/-       34.163s           35.850s 10.0.12.1       eth1:10.0.12.2                       0     0     0
+
+[36mr2# show ip ospf database[0m
+OSPF Router with ID (2.2.2.2)
+
+                Router Link States (Area 0.0.0.0)
+
+Link ID         ADV Router      Age  Seq#       CkSum  Link count
+2.2.2.2        2.2.2.2           44 0x80000005 0x7e89 2
+
+                AS External Link States
+
+Link ID         ADV Router      Age  Seq#       CkSum  Route
+10.2.2.0       2.2.2.2           44 0x80000001 0xbee9 E2 10.2.2.0/24 [0x0]
+
+[2mThe OSPF neighbor on r2 shows "ExStart/-" state with r1, which means the OSPF adjacency is stuck in ExStart and never reaches Full state. This is why r1 never receives the external LSA for 10.2.2.0/24. Let me check the OSPF configuration on both routers.[0m
+[36mr2# show running-config[0m
+Building configuration...
+
+Current configuration:
+!
+frr version 10.7.1_git
+frr defaults traditional
+hostname r2
+log file /tmp/frr.log informational
+service integrated-vtysh-config
+!
+ip prefix-list SITE-A-OUT seq 5 permit 10.1.0.0/16 le 24
+!
+interface eth1
+ ip address 10.0.12.2/30
+ ip ospf area 0
+ ip ospf network point-to-point
+exit
+!
+interface eth2
+ ip address 10.0.2.1/30
+exit
+!
+interface lo
+ ip address 2.2.2.2/32
+ ip ospf area 0
+exit
+!
+router bgp 65001
+ bgp router-id 2.2.2.2
+ no bgp ebgp-requires-policy
+ neighbor 10.0.2.2 remote-as 65000
+ neighbor 10.0.2.2 description c1-core
+ !
+ address-family ipv4 unicast
+  network 10.1.1.0/24
+  neighbor 10.0.2.2 prefix-list SITE-A-OUT out
+ exit-address-family
+exit
+!
+router ospf
+ ospf router-id 2.2.2.2
+ redistribute bgp
+exit
+!
+end
+
+[36mr1# show running-config[0m
+Building configuration...
+
+Current configuration:
+!
+frr version 10.7.1_git
+frr defaults traditional
+hostname r1
+log file /tmp/frr.log informational
+service integrated-vtysh-config
+!
+interface eth1
+ ip address 10.0.12.1/30
+ ip ospf area 0
+ ip ospf network point-to-point
+exit
+!
+interface eth2
+ ip address 10.1.1.1/24
+ ip ospf area 0
+ ip ospf passive
+exit
+!
+interface lo
+ ip address 1.1.1.1/32
+ ip ospf area 0
+exit
+!
+router ospf
+ ospf router-id 1.1.1.1
+exit
+!
+end
+
+[2mNow I can see the issue clearly. The OSPF neighbor state on r2 shows "ExStart/-" which means the adjacency is stuck. Let me check the OSPF interface details to understand the MTU or other mismatch.[0m
+[36mr1# show ip ospf interface[0m
+eth1 is up
+  ifindex 40, MTU 1500 bytes, BW 10000 Mbit <UP,LOWER_UP,BROADCAST,RUNNING,MULTICAST>
+  Internet Address 10.0.12.1/30, Broadcast 10.0.12.3, Area 0.0.0.0
+  MTU mismatch detection: enabled
+  Router ID 1.1.1.1, Network Type POINTOPOINT, Cost: 10
+  Transmit Delay is 1 sec, State Point-To-Point, Priority 1
+  No backup designated router on this network
+  Multicast group memberships: OSPFAllRouters
+  Timer intervals configured, Hello 10s, Dead 40s, Wait 40s, Retransmit 5
+    Hello due in 0.814s
+  Neighbor Count is 1, Adjacent neighbor count is 0
+  Graceful Restart hello delay: 10s
+  LSA retransmissions: 19
+eth2 is up
+  ifindex 43, MTU 1500 bytes, BW 10000 Mbit <UP,LOWER_UP,BROADCAST,RUNNING,MULTICAST>
+  Internet Address 10.1.1.1/24, Broadcast 10.1.1.255, Area 0.0.0.0
+  MTU mismatch detection: enabled
+  Router ID 1.1.1.1, Network Type BROADCAST, Cost: 10
+  Transmit Delay is 1 sec, State DR, Priority 1
+  Designated Router (ID) 1.1.1.1 Interface Address 10.1.1.1/24
+  No backup designated router on this network
+  Multicast group memberships: <None>
+  Timer intervals configured, Hello 10s, Dead 40s, Wait 40s, Retransmit 5
+    No Hellos (Passive interface)
+  Neighbor Count is 0, Adjacent neighbor count is 0
+  Graceful Restart hello delay: 10s
+  LSA retransmissions: 0
+lo is up
+  ifindex 1, MTU 65536 bytes, BW 0 Mbit <UP,LOWER_UP,LOOPBACK,RUNNING>
+  Internet Address 1.1.1.1/32, Broadcast 1.1.1.1, Area 0.0.0.0
+  MTU mismatch detection: enabled
+  Router ID 1.1.1.1, Network Type LOOPBACK, Cost: 0
+  Transmit Delay is 1 sec, State Loopback, Priority 1
+  No backup designated router on this network
+  Multicast group memberships: <None>
+  Timer intervals configured, Hello 10s, Dead 40s, Wait 40s, Retransmit 5
+    Hello due in inactive
+  Neighbor Count is 0, Adjacent neighbor count is 0
+  Graceful Restart hello delay: 10s
+  LSA retransmissions: 0
+
+[36mr2# show ip ospf interface[0m
+eth1 is up
+  ifindex 41, MTU 1400 bytes, BW 10000 Mbit <UP,LOWER_UP,BROADCAST,RUNNING,MULTICAST>
+  Internet Address 10.0.12.2/30, Broadcast 10.0.12.3, Area 0.0.0.0
+  MTU mismatch detection: enabled
+  Router ID 2.2.2.2, Network Type POINTOPOINT, Cost: 10
+  Transmit Delay is 1 sec, State Point-To-Point, Priority 1
+  No backup designated router on this network
+  Multicast group memberships: OSPFAllRouters
+  Timer intervals configured, Hello 10s, Dead 40s, Wait 40s, Retransmit 5
+    Hello due in 0.790s
+  Neighbor Count is 1, Adjacent neighbor count is 0
+  Graceful Restart hello delay: 10s
+  LSA retransmissions: 3
+lo is up
+  ifindex 1, MTU 65536 bytes, BW 0 Mbit <UP,LOWER_UP,LOOPBACK,RUNNING>
+  Internet Address 2.2.2.2/32, Broadcast 2.2.2.2, Area 0.0.0.0
+  MTU mismatch detection: enabled
+  Router ID 2.2.2.2, Network Type LOOPBACK, Cost: 0
+  Transmit Delay is 1 sec, State Loopback, Priority 1
+  No backup designated router on this network
+  Multicast group memberships: <None>
+  Timer intervals configured, Hello 10s, Dead 40s, Wait 40s, Retransmit 5
+    Hello due in inactive
+  Neighbor Count is 0, Adjacent neighbor count is 0
+  Graceful Restart hello delay: 10s
+  LSA retransmissions: 0
+
+[2mFound it! There's an MTU mismatch on the link between r1 and r2:
+
+- **r1 eth1**: MTU **1500** bytes
+- **r2 eth1**: MTU **1400** bytes
+
+With "MTU mismatch detection: enabled" on both sides, the OSPF adjacency is stuck in ExStart state because the Database Description (DBD) packets contain MTU information that doesn't match. Neither router can form a Full adjacency, so r2's external LSA (10.2.2.0/24) never reaches r1, and the client has no route to the server.
+
+Let me verify this is indeed the issue by checking if there are any other OSPF issues:[0m
+[36mr1# show ip ospf neighbor detail[0m
+Neighbor 2.2.2.2, interface address 10.0.12.2
+    In the area 0.0.0.0 via interface eth1 local interface IP 10.0.12.1
+    Neighbor priority is 1, State is Exchange/-, Role is DROther,    3 state changes
+    6 LSA retransmissions
+    Most recent state change statistics:
+      Progressive change 1m00s ago
+    No designated router on this network
+    No backup designated router on this network
+    Options 2 *|-|-|-|-|-|E|-
+    Dead timer due in 39.575s
+    Non hello dead timer resets: 0
+    Database Summary List 0
+    Link State Request List 0
+    Link State Retransmission List 1
+    Thread Inactivity Timer on
+    Thread Database Description Retransmision off
+    Thread Link State Request Retransmission off
+    Thread Link State Update Retransmission on
+
+    Graceful restart Helper info:
+      Graceful Restart HELPER Status : None
+
+
+[32mThis confirms the problem. The neighbor is stuck in "Exchange/-" state (not progressing to Full) due to the MTU mismatch.
+
+ROOT CAUSE: **r2's eth1 interface has MTU 1400 while r1's eth1 has MTU 1500, causing an MTU mismatch that prevents the OSPF adjacency from forming (stuck in ExStart/Exchange state), so r1 never learns the route to 10.2.2.0/24.**
+
+EVIDENCE: 
+- r1 eth1 MTU = 1500, r2 eth1 MTU = 1400 (shown in `show ip ospf interface` output)
+- "MTU mismatch detection: enabled" on both interfaces
+- OSPF neighbor state is "ExStart/-" on r2 and "Exchange/-" on r1 — the adjacency never reaches Full
+- r1's OSPF external database is empty (no AS-external LSAs), while r2 has the 10.2.2.0/24 external LSA but cannot flood it to r1
+
+FIX: **Change r2's eth1 interface MTU to 1500 to match r1** (or vice versa, but 1500 is standard):
+```
+interface eth1
+ mtu 1500
+```
+Alternatively, if the 1400 MTU is intentional (e.g., to accommodate a tunnel/overlay), then r1's eth1 MTU should be reduced to 1400 to match. The key is that both ends of the link must agree on the MTU for OSPF to form a Full adjacency.[0m
+[2m15 commands, 75.6 s[0m

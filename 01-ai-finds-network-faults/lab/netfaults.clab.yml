@@ -1,0 +1,49 @@
+# One Network AI - Video 1: can a local AI find network faults?
+# Two sites and a two-router core, all FRR. Deploy: see README.md
+name: netfaults
+mgmt:
+  network: netfaults-mgmt
+  ipv4-subnet: 172.20.20.0/24
+topology:
+  defaults:
+    kind: frr
+    image: quay.io/frrouting/frr:containerlab-10.7.1
+  nodes:
+    r1: { startup-config: configs/r1.conf, daemons: [ospfd], labels: { graph-group: Site-A, graph-level: 3 } }
+    r2: { startup-config: configs/r2.conf, daemons: [ospfd, bgpd], labels: { graph-group: Site-A, graph-level: 2 } }
+    c1: { startup-config: configs/c1.conf, daemons: [ospfd, bgpd], labels: { graph-group: Core, graph-level: 1 } }
+    c2: { startup-config: configs/c2.conf, daemons: [ospfd, bgpd], labels: { graph-group: Core, graph-level: 1 } }
+    r3: { startup-config: configs/r3.conf, daemons: [ospfd, bgpd], labels: { graph-group: Site-B, graph-level: 2 } }
+    r4: { startup-config: configs/r4.conf, daemons: [ospfd], labels: { graph-group: Site-B, graph-level: 3 } }
+    client:
+      kind: linux
+      image: alpine:3.22
+      exec: [ip addr add 10.1.1.10/24 dev eth1, ip route replace default via 10.1.1.1]
+      labels: { graph-group: Site-A, graph-level: 4 }
+    server:
+      kind: linux
+      image: alpine:3.22
+      exec: [ip addr add 10.2.2.10/24 dev eth1, ip route replace default via 10.2.2.1]
+      labels: { graph-group: Site-B, graph-level: 4 }
+  links:
+    - type: veth
+      mtu: 1500
+      endpoints: [{node: client, interface: eth1}, {node: r1, interface: eth2}]
+    - type: veth
+      mtu: 1500
+      endpoints: [{node: r1, interface: eth1}, {node: r2, interface: eth1}]
+    - type: veth
+      mtu: 1500
+      endpoints: [{node: r2, interface: eth2}, {node: c1, interface: eth1}]
+    - type: veth
+      mtu: 1500
+      endpoints: [{node: c1, interface: eth2}, {node: c2, interface: eth1}]
+    - type: veth
+      mtu: 1500
+      endpoints: [{node: c2, interface: eth2}, {node: r3, interface: eth1}]
+    - type: veth
+      mtu: 1500
+      endpoints: [{node: r3, interface: eth2}, {node: r4, interface: eth1}]
+    - type: veth
+      mtu: 1500
+      endpoints: [{node: r4, interface: eth2}, {node: server, interface: eth1}]

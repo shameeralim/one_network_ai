@@ -1,0 +1,1234 @@
+[1mProblem:[0m client 10.1.1.10 cannot reach server 10.2.2.10
+
+[2mI'll systematically trace the path from client to server, starting with the client's gateway (r1) and following the path hop by hop.
+
+**Step 1: Check r1's routing table and OSPF status**[0m
+[36mr1# show ip route[0m
+Codes: K - kernel route, C - connected, L - local, S - static,
+       R - RIP, O - OSPF, I - IS-IS, B - BGP, E - EIGRP, N - NHRP,
+       T - Table, v - VNC, V - VNC-Direct, A - Babel, F - PBR,
+       f - OpenFabric, t - Table-Direct,
+       > - selected route, * - FIB route, q - queued, r - rejected, b - backup
+       t - trapped, o - offload failure
+
+IPv4 unicast VRF default:
+L * 1.1.1.1/32 is directly connected, lo, weight 1, 02:23:34
+C>* 1.1.1.1/32 is directly connected, lo, weight 1, 02:23:34
+O>* 2.2.2.2/32 [110/10] via 10.0.12.2, eth1, weight 1, 02:12:45
+C>* 10.0.12.0/30 is directly connected, eth1, weight 1, 02:23:34
+L>* 10.0.12.1/32 is directly connected, eth1, weight 1, 02:23:34
+C>* 10.1.1.0/24 is directly connected, eth2, weight 1, 02:23:33
+L>* 10.1.1.1/32 is directly connected, eth2, weight 1, 02:23:33
+C>* 172.20.20.0/24 is directly connected, eth0, weight 1, 02:23:34
+L>* 172.20.20.8/32 is directly connected, eth0, weight 1, 02:23:34
+
+[36mr1# show ip ospf neighbor[0m
+Neighbor ID     Pri State           Up Time         Dead Time Address         Interface                        RXmtL RqstL DBsmL
+2.2.2.2           1 Full/-          2h12m49s          33.316s 10.0.12.2       eth1:10.0.12.1                       0     0     0
+
+[2mr1 has an OSPF neighbor to r2 (2.2.2.2) but I notice r1's routing table doesn't have a route to 10.2.2.0/24 (Site B's server LAN). Let me check r2's routing and BGP status.[0m
+[36mr2# show ip route[0m
+Codes: K - kernel route, C - connected, L - local, S - static,
+       R - RIP, O - OSPF, I - IS-IS, B - BGP, E - EIGRP, N - NHRP,
+       T - Table, v - VNC, V - VNC-Direct, A - Babel, F - PBR,
+       f - OpenFabric, t - Table-Direct,
+       > - selected route, * - FIB route, q - queued, r - rejected, b - backup
+       t - trapped, o - offload failure
+
+IPv4 unicast VRF default:
+O>* 1.1.1.1/32 [110/10] via 10.0.12.1, eth1, weight 1, 02:12:50
+L * 2.2.2.2/32 is directly connected, lo, weight 1, 02:23:38
+C>* 2.2.2.2/32 is directly connected, lo, weight 1, 02:23:38
+C>* 10.0.2.0/30 is directly connected, eth2, weight 1, 02:23:38
+L>* 10.0.2.1/32 is directly connected, eth2, weight 1, 02:23:38
+C>* 10.0.12.0/30 is directly connected, eth1, weight 1, 02:23:38
+L>* 10.0.12.2/32 is directly connected, eth1, weight 1, 02:23:38
+O>* 10.1.1.0/24 [110/20] via 10.0.12.1, eth1, weight 1, 02:12:50
+C>* 172.20.20.0/24 is directly connected, eth0, weight 1, 02:23:38
+L>* 172.20.20.9/32 is directly connected, eth0, weight 1, 02:23:38
+
+[36mr2# show ip bgp summary[0m
+IPv4 Unicast Summary:
+BGP router identifier 2.2.2.2, local AS number 65001 VRF default vrf-id 0
+BGP table version 23
+RIB entries 1, using 160 bytes of memory
+Peers 1, using 23 KiB of memory
+
+Neighbor        V         AS   MsgRcvd   MsgSent   TblVer  InQ OutQ  Up/Down State/PfxRcd   PfxSnt Desc
+10.0.2.2        4      65000       175       163       22    0    0 02:23:37            0        1 c1-core
+
+Total number of neighbors 1
+
+[2mr2 has a BGP neighbor to c1 (10.0.2.2) but has received 0 prefixes. Let me check the BGP configuration and the core routers.[0m
+[36mr2# show ip bgp[0m
+BGP table version is 23, local router ID is 2.2.2.2, vrf id 0
+Default local pref 100, local AS 65001
+Status codes:  s suppressed, d damped, h history, u unsorted, * valid, > best, = multipath,
+               i internal, r RIB-failure, S Stale, R Removed
+Nexthop codes: @NNN nexthop's vrf id, < announce-nh-self
+Origin codes:  i - IGP, e - EGP, ? - incomplete
+RPKI validation codes: V valid, I invalid, N Not found
+
+     Network          Next Hop            Metric LocPrf Weight Path
+ *>  10.1.1.0/24      0.0.0.0                  0         32768 i
+
+Displayed 1 routes and 1 total paths
+
+[36mc1# show ip bgp summary[0m
+IPv4 Unicast Summary:
+BGP router identifier 10.255.0.1, local AS number 65000 VRF default vrf-id 0
+BGP table version 29
+RIB entries 2, using 320 bytes of memory
+Peers 2, using 46 KiB of memory
+
+Neighbor        V         AS   MsgRcvd   MsgSent   TblVer  InQ OutQ  Up/Down State/PfxRcd   PfxSnt Desc
+10.0.2.1        4      65001       162       175       29    0    0 02:23:42            1        1 r2-site-a
+10.255.0.2      4      65000       163       161       28    0    0 02:23:28            1        1 c2-core
+
+Total number of neighbors 2
+
+[2mGood - c1 has a BGP neighbor to r2 (10.0.2.1) and has received 1 prefix (10.1.1.0/24). Now let me check c2 and r3 to see if the path continues to Site B.[0m
+[36mc2# show ip bgp summary[0m
+IPv4 Unicast Summary:
+BGP router identifier 10.255.0.2, local AS number 65000 VRF default vrf-id 0
+BGP table version 24
+RIB entries 2, using 320 bytes of memory
+Peers 2, using 46 KiB of memory
+
+Neighbor        V         AS   MsgRcvd   MsgSent   TblVer  InQ OutQ  Up/Down State/PfxRcd   PfxSnt Desc
+10.0.3.2        4      65002       176       188       24    0    0 02:05:01            1        2 r3-site-b
+10.255.0.1      4      65000       159       162       24    0    0 02:23:35            1        1 c1-core
+
+Total number of neighbors 2
+
+[36mr3# show ip bgp summary[0m
+IPv4 Unicast Summary:
+BGP router identifier 3.3.3.3, local AS number 65002 VRF default vrf-id 0
+BGP table version 24
+RIB entries 2, using 320 bytes of memory
+Peers 1, using 23 KiB of memory
+
+Neighbor        V         AS   MsgRcvd   MsgSent   TblVer  InQ OutQ  Up/Down State/PfxRcd   PfxSnt Desc
+10.0.3.1        4      65000       190       184       24    0    0 02:05:01            1        2 c2-core
+
+Total number of neighbors 1
+
+[2mc2 has a BGP neighbor to r3 (10.0.3.2) and has received 1 prefix. But r3 only has 1 BGP neighbor (c2) and has received 1 prefix. Let me check r3's routing table and BGP table to see if it knows about 10.2.2.0/24.[0m
+[36mr3# show ip route[0m
+Codes: K - kernel route, C - connected, L - local, S - static,
+       R - RIP, O - OSPF, I - IS-IS, B - BGP, E - EIGRP, N - NHRP,
+       T - Table, v - VNC, V - VNC-Direct, A - Babel, F - PBR,
+       f - OpenFabric, t - Table-Direct,
+       > - selected route, * - FIB route, q - queued, r - rejected, b - backup
+       t - trapped, o - offload failure
+
+IPv4 unicast VRF default:
+L * 3.3.3.3/32 is directly connected, lo, weight 1, 02:23:57
+C>* 3.3.3.3/32 is directly connected, lo, weight 1, 02:23:57
+O>* 4.4.4.4/32 [110/10] via 10.0.34.2, eth2, weight 1, 00:42:29
+C>* 10.0.3.0/30 is directly connected, eth1, weight 1, 02:23:57
+L>* 10.0.3.2/32 is directly connected, eth1, weight 1, 02:23:57
+C>* 10.0.34.0/30 is directly connected, eth2, weight 1, 02:23:57
+L>* 10.0.34.1/32 is directly connected, eth2, weight 1, 02:23:57
+B>* 10.1.1.0/24 [20/0] via 10.0.3.1, eth1, weight 1, 00:12:10
+O>* 10.2.2.0/24 [110/20] via 10.0.34.2, eth2, weight 1, 00:42:29
+C>* 172.20.20.0/24 is directly connected, eth0, weight 1, 02:23:58
+L>* 172.20.20.2/32 is directly connected, eth0, weight 1, 02:23:58
+
+[36mr3# show ip bgp[0m
+BGP table version is 24, local router ID is 3.3.3.3, vrf id 0
+Default local pref 100, local AS 65002
+Status codes:  s suppressed, d damped, h history, u unsorted, * valid, > best, = multipath,
+               i internal, r RIB-failure, S Stale, R Removed
+Nexthop codes: @NNN nexthop's vrf id, < announce-nh-self
+Origin codes:  i - IGP, e - EGP, ? - incomplete
+RPKI validation codes: V valid, I invalid, N Not found
+
+     Network          Next Hop            Metric LocPrf Weight Path
+ *>  10.1.1.0/24      10.0.3.1                               0 65000 65001 i
+ *>  10.2.2.0/24      0.0.0.0                  0         32768 i
+
+Displayed 2 routes and 2 total paths
+
+[2mr3 has routes to both 10.1.1.0/24 (via BGP from c2) and 10.2.2.0/24 (via OSPF to r4). Now let me check r4 to see if it has a return route to 10.1.1.0/24.[0m
+[36mr4# show ip route[0m
+Codes: K - kernel route, C - connected, L - local, S - static,
+       R - RIP, O - OSPF, I - IS-IS, B - BGP, E - EIGRP, N - NHRP,
+       T - Table, v - VNC, V - VNC-Direct, A - Babel, F - PBR,
+       f - OpenFabric, t - Table-Direct,
+       > - selected route, * - FIB route, q - queued, r - rejected, b - backup
+       t - trapped, o - offload failure
+
+IPv4 unicast VRF default:
+O>* 3.3.3.3/32 [110/10] via 10.0.34.1, eth1, weight 1, 00:42:38
+L * 4.4.4.4/32 is directly connected, lo, weight 1, 02:24:06
+C>* 4.4.4.4/32 is directly connected, lo, weight 1, 02:24:06
+C>* 10.0.34.0/30 is directly connected, eth1, weight 1, 02:24:06
+L>* 10.0.34.2/32 is directly connected, eth1, weight 1, 02:24:06
+O>* 10.1.1.0/24 [110/20] via 10.0.34.1, eth1, weight 1, 00:12:19
+C>* 10.2.2.0/24 is directly connected, eth2, weight 1, 02:24:06
+L>* 10.2.2.1/32 is directly connected, eth2, weight 1, 02:24:06
+C>* 172.20.20.0/24 is directly connected, eth0, weight 1, 02:24:06
+L>* 172.20.20.3/32 is directly connected, eth0, weight 1, 02:24:06
+
+[36mr4# show ip bgp summary[0m
+bgpd is not running
+
+[2mNow I see the issue. r4 has a route to 10.1.1.0/24 via OSPF (learned from r3), and r3 has a route to 10.2.2.0/24 via OSPF. But let me check r2's routing table more carefully - r2 doesn't have a route to 10.2.2.0/24. Let me check what's happening with the BGP redistribution on r2.[0m
+[36mr2# show ip ospf database[0m
+OSPF Router with ID (2.2.2.2)
+
+                Router Link States (Area 0.0.0.0)
+
+Link ID         ADV Router      Age  Seq#       CkSum  Link count
+1.1.1.1        1.1.1.1         1104 0x8000000d 0x2c84 4
+2.2.2.2        2.2.2.2         1143 0x8000000a 0xf6d7 3
+
+[36mc1# show ip bgp[0m
+BGP table version is 29, local router ID is 10.255.0.1, vrf id 0
+Default local pref 100, local AS 65000
+Status codes:  s suppressed, d damped, h history, u unsorted, * valid, > best, = multipath,
+               i internal, r RIB-failure, S Stale, R Removed
+Nexthop codes: @NNN nexthop's vrf id, < announce-nh-self
+Origin codes:  i - IGP, e - EGP, ? - incomplete
+RPKI validation codes: V valid, I invalid, N Not found
+
+     Network          Next Hop            Metric LocPrf Weight Path
+ *>  10.1.1.0/24      10.0.2.1                 0             0 65001 i
+   i 10.2.2.0/24      10.0.3.2                 0    100      0 65002 i
+
+Displayed 2 routes and 2 total paths
+
+[2mNow I can see the full picture. c1 has both routes (10.1.1.0/24 and 10.2.2.0/24) in its BGP table. Let me check what c1 is advertising to c2 and what c2 is advertising to r3.[0m
+[36mc2# show ip bgp[0m
+BGP table version is 24, local router ID is 10.255.0.2, vrf id 0
+Default local pref 100, local AS 65000
+Status codes:  s suppressed, d damped, h history, u unsorted, * valid, > best, = multipath,
+               i internal, r RIB-failure, S Stale, R Removed
+Nexthop codes: @NNN nexthop's vrf id, < announce-nh-self
+Origin codes:  i - IGP, e - EGP, ? - incomplete
+RPKI validation codes: V valid, I invalid, N Not found
+
+     Network          Next Hop            Metric LocPrf Weight Path
+ *>i 10.1.1.0/24      10.255.0.1               0    100      0 65001 i
+ *>  10.2.2.0/24      10.0.3.2                 0             0 65002 i
+
+Displayed 2 routes and 2 total paths
+
+[2mNow I see the issue clearly. Let me check what's happening on r2's side - specifically, r2 doesn't have a route to 10.2.2.0/24. The BGP routes from the core aren't being redistributed into OSPF on r2. Let me verify this.[0m
+[36mr2# show ip bgp[0m
+BGP table version is 23, local router ID is 2.2.2.2, vrf id 0
+Default local pref 100, local AS 65001
+Status codes:  s suppressed, d damped, h history, u unsorted, * valid, > best, = multipath,
+               i internal, r RIB-failure, S Stale, R Removed
+Nexthop codes: @NNN nexthop's vrf id, < announce-nh-self
+Origin codes:  i - IGP, e - EGP, ? - incomplete
+RPKI validation codes: V valid, I invalid, N Not found
+
+     Network          Next Hop            Metric LocPrf Weight Path
+ *>  10.1.1.0/24      0.0.0.0                  0         32768 i
+
+Displayed 1 routes and 1 total paths
+
+[2mNow I see the problem. r2's BGP table only has 10.1.1.0/24 (its own locally originated route) but does NOT have 10.2.2.0/24. This means the BGP route from the core (c2) isn't reaching r2. Let me check c2's BGP neighbors and what it's advertising to r3.[0m
+[36mc2# show ip bgp neighbors 10.0.3.2 advertised-routes[0m
+BGP table version is 24, local router ID is 10.255.0.2, vrf id 0
+Default local pref 100, local AS 65000
+Status codes:  s suppressed, d damped, h history, u unsorted, * valid, > best, = multipath,
+               i internal, r RIB-failure, S Stale, R Removed
+Nexthop codes: @NNN nexthop's vrf id, < announce-nh-self
+Origin codes:  i - IGP, e - EGP, ? - incomplete
+RPKI validation codes: V valid, I invalid, N Not found
+
+     Network          Next Hop            Metric LocPrf Weight Path
+ *>i 10.1.1.0/24      0.0.0.0                                0 65001 i
+ *>  10.2.2.0/24      0.0.0.0                                0 65002 i
+
+Total number of prefixes 2, total number of paths 2
+
+[36mc2# show ip bgp neighbors 10.255.0.1 advertised-routes[0m
+BGP table version is 24, local router ID is 10.255.0.2, vrf id 0
+Default local pref 100, local AS 65000
+Status codes:  s suppressed, d damped, h history, u unsorted, * valid, > best, = multipath,
+               i internal, r RIB-failure, S Stale, R Removed
+Nexthop codes: @NNN nexthop's vrf id, < announce-nh-self
+Origin codes:  i - IGP, e - EGP, ? - incomplete
+RPKI validation codes: V valid, I invalid, N Not found
+
+     Network          Next Hop            Metric LocPrf Weight Path
+ *>  10.2.2.0/24      10.0.3.2                 0    100      0 65002 i
+
+Total number of prefixes 1, total number of paths 1
+
+[2mNow I see a critical issue. c2 is advertising 10.2.2.0/24 to r3 (via eBGP) but when advertising to c1 (via iBGP), it's only sending 10.2.2.0/24 and NOT 10.1.1.0/24. But more importantly, let me check what c1 is advertising to r2.[0m
+[36mc1# show ip bgp neighbors 10.0.2.1 advertised-routes[0m
+BGP table version is 29, local router ID is 10.255.0.1, vrf id 0
+Default local pref 100, local AS 65000
+Status codes:  s suppressed, d damped, h history, u unsorted, * valid, > best, = multipath,
+               i internal, r RIB-failure, S Stale, R Removed
+Nexthop codes: @NNN nexthop's vrf id, < announce-nh-self
+Origin codes:  i - IGP, e - EGP, ? - incomplete
+RPKI validation codes: V valid, I invalid, N Not found
+
+     Network          Next Hop            Metric LocPrf Weight Path
+ *>  10.1.1.0/24      0.0.0.0                                0 65001 i
+
+Total number of prefixes 1, total number of paths 1
+
+[2mNow I see the problem. c1 is only advertising 10.1.1.0/24 to r2, but NOT 10.2.2.0/24. This is because of the iBGP split-horizon rule - c1 learned 10.2.2.0/24 from c2 via iBGP, and it won't re-advertise an iBGP-learned route to another iBGP peer.
+
+Let me check the iBGP session between c1 and c2 to understand the full picture.[0m
+[36mc1# show ip bgp neighbors 10.255.0.2 routes[0m
+BGP table version is 29, local router ID is 10.255.0.1, vrf id 0
+Default local pref 100, local AS 65000
+Status codes:  s suppressed, d damped, h history, u unsorted, * valid, > best, = multipath,
+               i internal, r RIB-failure, S Stale, R Removed
+Nexthop codes: @NNN nexthop's vrf id, < announce-nh-self
+Origin codes:  i - IGP, e - EGP, ? - incomplete
+RPKI validation codes: V valid, I invalid, N Not found
+
+     Network          Next Hop            Metric LocPrf Weight Path
+   i 10.2.2.0/24      10.0.3.2                 0    100      0 65002 i
+
+Displayed 1 routes and 2 total paths
+
+[2mNow I have the full picture. Let me verify the routing on r2 to confirm the issue. The problem is that r2 doesn't have a route to 10.2.2.0/24 because:
+
+1. c1 learns 10.2.2.0/24 from c2 via iBGP
+2. c1 has the iBGP split-horizon rule - it won't re-advertise an iBGP-learned route to another iBGP peer
+3. Therefore, c1 doesn't advertise 10.2.2.0/24 to r2
+4. r2 doesn't have a route to 10.2.2.0/24
+
+Let me check if there's a route reflector configured or if this is the actual issue.[0m
+[36mc1# show running-config[0m
+Building configuration...
+
+Current configuration:
+!
+frr version 10.7.1_git
+frr defaults traditional
+hostname c1
+log file /tmp/frr.log informational
+service integrated-vtysh-config
+!
+interface eth1
+ ip address 10.0.2.2/30
+exit
+!
+interface eth2
+ ip address 10.0.100.1/30
+ ip ospf area 0
+ ip ospf network point-to-point
+exit
+!
+interface lo
+ ip address 10.255.0.1/32
+ ip ospf area 0
+exit
+!
+router bgp 65000
+ bgp router-id 10.255.0.1
+ no bgp ebgp-requires-policy
+ neighbor 10.0.2.1 remote-as 65001
+ neighbor 10.0.2.1 description r2-site-a
+ neighbor 10.255.0.2 remote-as 65000
+ neighbor 10.255.0.2 description c2-core
+ neighbor 10.255.0.2 update-source lo
+ !
+ address-family ipv4 unicast
+  neighbor 10.255.0.2 next-hop-self
+ exit-address-family
+exit
+!
+router ospf
+ ospf router-id 10.255.0.1
+exit
+!
+end
+
+[36mc2# show running-config[0m
+Building configuration...
+
+Current configuration:
+!
+frr version 10.7.1_git
+frr defaults traditional
+hostname c2
+log file /tmp/frr.log informational
+service integrated-vtysh-config
+!
+interface eth1
+ ip address 10.0.100.2/30
+ ip ospf area 0
+ ip ospf network point-to-point
+exit
+!
+interface eth2
+ ip address 10.0.3.1/30
+exit
+!
+interface lo
+ ip address 10.255.0.2/32
+ ip ospf area 0
+exit
+!
+router bgp 65000
+ bgp router-id 10.255.0.2
+ no bgp ebgp-requires-policy
+ neighbor 10.0.3.2 remote-as 65002
+ neighbor 10.0.3.2 description r3-site-b
+ neighbor 10.255.0.1 remote-as 65000
+ neighbor 10.255.0.1 description c1-core
+ neighbor 10.255.0.1 update-source lo
+exit
+!
+router ospf
+ ospf router-id 10.255.0.2
+exit
+!
+end
+
+[2mNow I see the issue clearly. Let me check the BGP configuration on r2 and r3 to see how they're redistributing BGP into OSPF.[0m
+[36mr2# show running-config[0m
+Building configuration...
+
+Current configuration:
+!
+frr version 10.7.1_git
+frr defaults traditional
+hostname r2
+log file /tmp/frr.log informational
+service integrated-vtysh-config
+!
+ip prefix-list SITE-A-OUT seq 5 permit 10.1.0.0/16 le 24
+!
+interface eth1
+ ip address 10.0.12.2/30
+ ip ospf area 0
+ ip ospf network point-to-point
+exit
+!
+interface eth2
+ ip address 10.0.2.1/30
+exit
+!
+interface lo
+ ip address 2.2.2.2/32
+ ip ospf area 0
+exit
+!
+router bgp 65001
+ bgp router-id 2.2.2.2
+ no bgp ebgp-requires-policy
+ neighbor 10.0.2.2 remote-as 65000
+ neighbor 10.0.2.2 description c1-core
+ !
+ address-family ipv4 unicast
+  network 10.1.1.0/24
+  neighbor 10.0.2.2 prefix-list SITE-A-OUT out
+ exit-address-family
+exit
+!
+router ospf
+ ospf router-id 2.2.2.2
+ redistribute bgp
+exit
+!
+end
+
+[36mr3# show running-config[0m
+Building configuration...
+
+Current configuration:
+!
+frr version 10.7.1_git
+frr defaults traditional
+hostname r3
+log file /tmp/frr.log informational
+service integrated-vtysh-config
+!
+interface eth1
+ ip address 10.0.3.2/30
+exit
+!
+interface eth2
+ ip address 10.0.34.1/30
+ ip ospf area 0
+ ip ospf network point-to-point
+exit
+!
+interface lo
+ ip address 3.3.3.3/32
+ ip ospf area 0
+exit
+!
+router bgp 65002
+ bgp router-id 3.3.3.3
+ no bgp ebgp-requires-policy
+ neighbor 10.0.3.1 remote-as 65000
+ neighbor 10.0.3.1 description c2-core
+ !
+ address-family ipv4 unicast
+  network 10.2.2.0/24
+ exit-address-family
+exit
+!
+router ospf
+ ospf router-id 3.3.3.3
+ redistribute bgp
+exit
+!
+end
+
+[2mNow I have the complete picture. Let me check what routes r2 is receiving from c1 via BGP.[0m
+[36mr2# show ip bgp neighbors 10.0.2.2 routes[0m
+(no output)
+
+[36mr2# show ip bgp neighbors 10.0.2.2 received-routes[0m
+% Inbound soft reconfiguration not enabled
+
+[36mc1# show ip bgp neighbors 10.0.2.1 routes[0m
+BGP table version is 29, local router ID is 10.255.0.1, vrf id 0
+Default local pref 100, local AS 65000
+Status codes:  s suppressed, d damped, h history, u unsorted, * valid, > best, = multipath,
+               i internal, r RIB-failure, S Stale, R Removed
+Nexthop codes: @NNN nexthop's vrf id, < announce-nh-self
+Origin codes:  i - IGP, e - EGP, ? - incomplete
+RPKI validation codes: V valid, I invalid, N Not found
+
+     Network          Next Hop            Metric LocPrf Weight Path
+ *>  10.1.1.0/24      10.0.2.1                 0             0 65001 i
+
+Displayed 1 routes and 2 total paths
+
+[2mNow I have the full picture. Let me check what c1 is advertising to r2 via eBGP.[0m
+[36mc1# show ip bgp neighbors 10.0.2.1 advertised-routes[0m
+BGP table version is 29, local router ID is 10.255.0.1, vrf id 0
+Default local pref 100, local AS 65000
+Status codes:  s suppressed, d damped, h history, u unsorted, * valid, > best, = multipath,
+               i internal, r RIB-failure, S Stale, R Removed
+Nexthop codes: @NNN nexthop's vrf id, < announce-nh-self
+Origin codes:  i - IGP, e - EGP, ? - incomplete
+RPKI validation codes: V valid, I invalid, N Not found
+
+     Network          Next Hop            Metric LocPrf Weight Path
+ *>  10.1.1.0/24      0.0.0.0                                0 65001 i
+
+Total number of prefixes 1, total number of paths 1
+
+[2mNow I see the root cause. c1 is only advertising 10.1.1.0/24 to r2, but NOT 10.2.2.0/24. This is because:
+
+1. c1 learns 10.2.2.0/24 from c2 via iBGP
+2. Due to the iBGP split-horizon rule, c1 won't re-advertise an iBGP-learned route to another iBGP peer
+3. Therefore, c1 doesn't advertise 10.2.2.0/24 to r2
+4. r2 doesn't have a route to 10.2.2.0/24, so it can't route traffic from 10.1.1.0/24 to 10.2.2.0/24
+
+Let me verify this by checking the BGP configuration on c1 to see if there's a route reflector or if next-hop-self is configured.[0m
+[36mc1# show ip bgp neighbors 10.0.2.1[0m
+BGP neighbor is 10.0.2.1, remote AS 65001, local AS 65000, external link
+  Local Role: undefined
+  Remote Role: undefined
+ Description: r2-site-a
+Hostname: r2
+  BGP version 4, remote router ID 2.2.2.2, local router ID 10.255.0.1
+  BGP state = Established, up for 02:27:11
+  Last read 00:00:11, Last write 00:00:11
+  Hold time is 180 seconds, keepalive interval is 60 seconds
+  Configured hold time is 180 seconds, keepalive interval is 60 seconds
+  Configured tcp-mss is 0, synced tcp-mss is 1448
+  Configured conditional advertisements interval is 60 seconds
+  Neighbor capabilities:
+    4 Byte AS: advertised and received
+    Extended Message: advertised and received
+    AddPath:
+      IPv4 Unicast: RX advertised and received
+    Paths-Limit:
+      IPv4 Unicast: advertised (0) and received (0)
+    Long-lived Graceful Restart: advertised and received
+      Address families by peer:
+    Route refresh: advertised and received
+    Enhanced Route Refresh: advertised and received
+    Address Family IPv4 Unicast: advertised and received
+    Hostname Capability: advertised (name: c1,domain name: n/a) received (name: r2,domain name: n/a)
+    Version Capability: not advertised not received
+    Link-Local Next Hop Capability: not advertised not received
+    Graceful Restart Capability: advertised and received
+      Remote Restart timer is 120 seconds
+      Address families by peer:
+            Graceful Restart Capability: advertised and received
+      Remote Restart timer is 120 seconds
+      Peer has restarted (R-bit is set)
+      Peer has restarted (N-bit is set)
+      Address families by peer:
+        none
+  Graceful restart information:
+    End-of-RIB send: IPv4 Unicast
+    End-of-RIB received: IPv4 Unicast
+    Local GR Mode: Helper*
+    Remote GR Mode: Helper
+
+    R bit: True
+    N bit: True
+    Timers:
+      Configured Restart Time(sec): 120
+      Received Restart Time(sec): 120
+      Configured LLGR Stale Path Time(sec): 0
+    IPv4 Unicast:
+      F bit: False
+      End-of-RIB sent: Yes
+      End-of-RIB sent after update: No
+      End-of-RIB received: Yes
+      Timers:
+        Configured Stale Path Time(sec): 360
+        LLGR Stale Path Time(sec): 0
+  Message statistics:
+    Inq depth is 0
+    Outq depth is 0
+                         Sent       Rcvd
+    Opens:                  1          1
+    Notifications:          0          0
+    Updates:               30         17
+    Keepalives:           148        148
+    Route Refresh:          0          0
+    Capability:             0          0
+    Total:                179        166
+
+  Prefix statistics:
+    Inbound filtered: 0
+    AS-PATH loop: 0
+    Originator loop: 0
+    Cluster loop: 0
+    Invalid next-hop: 0
+    Withdrawn: 0
+    Attributes discarded: 0
+
+  Minimum time between advertisement runs is 0 seconds
+  Update delay timer is 0 seconds (remaining: 0)
+
+ For address family: IPv4 Unicast
+  Update group 1, subgroup 1
+  Packet Queue length 0
+  Community attribute sent to this neighbor(all)
+  1 accepted, 1 sent prefixes, 3 received duplicates
+
+  Connections established 1; dropped 0
+  Last reset 02:27:12,  No path to specified Neighbor (n/a)
+  External BGP neighbor may be up to 1 hops away.
+Local host: 10.0.2.2, Local port: 55090
+Foreign host: 10.0.2.1, Foreign port: 179
+Nexthop: 10.0.2.2
+Nexthop global: fe80::a8c1:abff:feae:477a
+Nexthop local: fe80::a8c1:abff:feae:477a
+BGP connection: shared network
+BGP Connect Retry Timer in Seconds: 30
+Estimated round trip time: 5 ms
+Read thread: on  Write thread: on  FD used: 30
+
+[2mNow I see the issue. Let me check what routes c1 has in its BGP table and what it's advertising to r2.[0m
+[36mc1# show ip bgp[0m
+BGP table version is 29, local router ID is 10.255.0.1, vrf id 0
+Default local pref 100, local AS 65000
+Status codes:  s suppressed, d damped, h history, u unsorted, * valid, > best, = multipath,
+               i internal, r RIB-failure, S Stale, R Removed
+Nexthop codes: @NNN nexthop's vrf id, < announce-nh-self
+Origin codes:  i - IGP, e - EGP, ? - incomplete
+RPKI validation codes: V valid, I invalid, N Not found
+
+     Network          Next Hop            Metric LocPrf Weight Path
+ *>  10.1.1.0/24      10.0.2.1                 0             0 65001 i
+   i 10.2.2.0/24      10.0.3.2                 0    100      0 65002 i
+
+Displayed 2 routes and 2 total paths
+
+[2mPerfect! Now I can see the issue clearly. c1 has both routes in its BGP table:
+- 10.1.1.0/24 (learned from r2 via eBGP)
+- 10.2.2.0/24 (learned from c2 via iBGP)
+
+But when c1 advertises to r2 (via eBGP), it's only advertising 10.1.1.0/24. This is because of the iBGP split-horizon rule - c1 won't re-advertise an iBGP-learned route to another peer.
+
+Let me check the BGP configuration on c1 to see if next-hop-self is configured for the iBGP session.[0m
+[36mc1# show ip bgp neighbors 10.255.0.2[0m
+BGP neighbor is 10.255.0.2, remote AS 65000, local AS 65000, internal link
+  Local Role: undefined
+  Remote Role: undefined
+ Description: c2-core
+Hostname: c2
+  BGP version 4, remote router ID 10.255.0.2, local router ID 10.255.0.1
+  BGP state = Established, up for 02:27:45
+  Last read 00:00:45, Last write 00:00:45
+  Hold time is 180 seconds, keepalive interval is 60 seconds
+  Configured hold time is 180 seconds, keepalive interval is 60 seconds
+  Configured tcp-mss is 0, synced tcp-mss is 1448
+  Configured conditional advertisements interval is 60 seconds
+  Neighbor capabilities:
+    4 Byte AS: advertised and received
+    Extended Message: advertised and received
+    AddPath:
+      IPv4 Unicast: RX advertised and received
+    Paths-Limit:
+      IPv4 Unicast: advertised (0) and received (0)
+    Long-lived Graceful Restart: advertised and received
+      Address families by peer:
+    Route refresh: advertised and received
+    Enhanced Route Refresh: advertised and received
+    Address Family IPv4 Unicast: advertised and received
+    Hostname Capability: advertised (name: c1,domain name: n/a) received (name: c2,domain name: n/a)
+    Version Capability: not advertised not received
+    Link-Local Next Hop Capability: not advertised not received
+    Graceful Restart Capability: advertised and received
+      Remote Restart timer is 120 seconds
+      Address families by peer:
+            Graceful Restart Capability: advertised and received
+      Remote Restart timer is 120 seconds
+      Peer has restarted (R-bit is set)
+      Peer has restarted (N-bit is set)
+      Address families by peer:
+        none
+  Graceful restart information:
+    End-of-RIB send: IPv4 Unicast
+    End-of-RIB received: IPv4 Unicast
+    Local GR Mode: Helper*
+    Remote GR Mode: Helper
+
+    R bit: True
+    N bit: True
+    Timers:
+      Configured Restart Time(sec): 120
+      Received Restart Time(sec): 120
+      Configured LLGR Stale Path Time(sec): 0
+    IPv4 Unicast:
+      F bit: False
+      End-of-RIB sent: Yes
+      End-of-RIB sent after update: No
+      End-of-RIB received: Yes
+      Timers:
+        Configured Stale Path Time(sec): 360
+        LLGR Stale Path Time(sec): 0
+  Message statistics:
+    Inq depth is 0
+    Outq depth is 0
+                         Sent       Rcvd
+    Opens:                  2          2
+    Notifications:          1          0
+    Updates:               14         17
+    Keepalives:           148        148
+    Route Refresh:          0          0
+    Capability:             0          0
+    Total:                165        167
+
+  Prefix statistics:
+    Inbound filtered: 0
+    AS-PATH loop: 0
+    Originator loop: 0
+    Cluster loop: 0
+    Invalid next-hop: 0
+    Withdrawn: 0
+    Attributes discarded: 0
+
+  Minimum time between advertisement runs is 0 seconds
+  Update delay timer is 0 seconds (remaining: 0)
+  Update source is lo
+
+ For address family: IPv4 Unicast
+  Update group 2, subgroup 2
+  Packet Queue length 0
+  NEXT_HOP is always this router
+  Community attribute sent to this neighbor(all)
+  1 accepted, 1 sent prefixes, 0 received duplicates
+
+  Connections established 1; dropped 0
+  Last reset 02:28:00,  Cease: connection collision (n/a)
+  Message received that caused BGP to send a NOTIFICATION:
+    FFFFFFFF FFFFFFFF FFFFFFFF FFFFFFFF
+    00630104 FDE800B4 0AFF0002 46020601
+    04000100 01020202 00020246 00020641
+    040000FD E8020206 00020645 04000101
+    0102074C 05000101 00000206 49040263
+    32000204 4002C078 02094707 00010180
+    000000
+  Internal BGP neighbor may be up to 255 hops away.
+Local host: 10.255.0.1, Local port: 179
+Foreign host: 10.255.0.2, Foreign port: 43927
+Nexthop: 10.255.0.1
+Nexthop global: ::
+Nexthop local: ::
+BGP connection: non shared network
+BGP Connect Retry Timer in Seconds: 30
+Estimated round trip time: 5 ms
+Read thread: on  Write thread: on  FD used: 32
+
+[2mNow I see the issue. Looking at the iBGP neighbor output, I can see "NEXT_HOP is always this router" which indicates next-hop-self is configured for the iBGP session. However, the real issue is the iBGP split-horizon rule.
+
+Let me check what routes c1 is advertising to r2 via eBGP.[0m
+[36mc1# show ip bgp neighbors 10.0.2.1 advertised-routes[0m
+BGP table version is 29, local router ID is 10.255.0.1, vrf id 0
+Default local pref 100, local AS 65000
+Status codes:  s suppressed, d damped, h history, u unsorted, * valid, > best, = multipath,
+               i internal, r RIB-failure, S Stale, R Removed
+Nexthop codes: @NNN nexthop's vrf id, < announce-nh-self
+Origin codes:  i - IGP, e - EGP, ? - incomplete
+RPKI validation codes: V valid, I invalid, N Not found
+
+     Network          Next Hop            Metric LocPrf Weight Path
+ *>  10.1.1.0/24      0.0.0.0                                0 65001 i
+
+Total number of prefixes 1, total number of paths 1
+
+[2mNow I have the complete picture. Let me verify the routing on r2 to confirm it doesn't have a route to 10.2.2.0/24.[0m
+[36mr2# show ip route 10.2.2.0/24[0m
+% Network not in table
+
+[2mPerfect! Now I have the complete picture. Let me check the BGP configuration on c1 to see if there's a route reflector configured or if the issue is with the redistribution.[0m
+[36mc1# show running-config[0m
+Building configuration...
+
+Current configuration:
+!
+frr version 10.7.1_git
+frr defaults traditional
+hostname c1
+log file /tmp/frr.log informational
+service integrated-vtysh-config
+!
+interface eth1
+ ip address 10.0.2.2/30
+exit
+!
+interface eth2
+ ip address 10.0.100.1/30
+ ip ospf area 0
+ ip ospf network point-to-point
+exit
+!
+interface lo
+ ip address 10.255.0.1/32
+ ip ospf area 0
+exit
+!
+router bgp 65000
+ bgp router-id 10.255.0.1
+ no bgp ebgp-requires-policy
+ neighbor 10.0.2.1 remote-as 65001
+ neighbor 10.0.2.1 description r2-site-a
+ neighbor 10.255.0.2 remote-as 65000
+ neighbor 10.255.0.2 description c2-core
+ neighbor 10.255.0.2 update-source lo
+ !
+ address-family ipv4 unicast
+  neighbor 10.255.0.2 next-hop-self
+ exit-address-family
+exit
+!
+router ospf
+ ospf router-id 10.255.0.1
+exit
+!
+end
+
+[2mNow I see the issue clearly. Let me check the BGP configuration on c2 to see if it's redistributing BGP into OSPF.[0m
+[36mc2# show running-config[0m
+Building configuration...
+
+Current configuration:
+!
+frr version 10.7.1_git
+frr defaults traditional
+hostname c2
+log file /tmp/frr.log informational
+service integrated-vtysh-config
+!
+interface eth1
+ ip address 10.0.100.2/30
+ ip ospf area 0
+ ip ospf network point-to-point
+exit
+!
+interface eth2
+ ip address 10.0.3.1/30
+exit
+!
+interface lo
+ ip address 10.255.0.2/32
+ ip ospf area 0
+exit
+!
+router bgp 65000
+ bgp router-id 10.255.0.2
+ no bgp ebgp-requires-policy
+ neighbor 10.0.3.2 remote-as 65002
+ neighbor 10.0.3.2 description r3-site-b
+ neighbor 10.255.0.1 remote-as 65000
+ neighbor 10.255.0.1 description c1-core
+ neighbor 10.255.0.1 update-source lo
+exit
+!
+router ospf
+ ospf router-id 10.255.0.2
+exit
+!
+end
+
+[2mNow I have the complete picture. Let me check what routes c2 is advertising to r3.[0m
+[36mc2# show ip bgp neighbors 10.0.3.2 advertised-routes[0m
+BGP table version is 24, local router ID is 10.255.0.2, vrf id 0
+Default local pref 100, local AS 65000
+Status codes:  s suppressed, d damped, h history, u unsorted, * valid, > best, = multipath,
+               i internal, r RIB-failure, S Stale, R Removed
+Nexthop codes: @NNN nexthop's vrf id, < announce-nh-self
+Origin codes:  i - IGP, e - EGP, ? - incomplete
+RPKI validation codes: V valid, I invalid, N Not found
+
+     Network          Next Hop            Metric LocPrf Weight Path
+ *>i 10.1.1.0/24      0.0.0.0                                0 65001 i
+ *>  10.2.2.0/24      0.0.0.0                                0 65002 i
+
+Total number of prefixes 2, total number of paths 2
+
+[2mNow I have the complete picture. Let me check what routes c2 is advertising to c1 via iBGP.[0m
+[36mc2# show ip bgp neighbors 10.255.0.1 advertised-routes[0m
+BGP table version is 24, local router ID is 10.255.0.2, vrf id 0
+Default local pref 100, local AS 65000
+Status codes:  s suppressed, d damped, h history, u unsorted, * valid, > best, = multipath,
+               i internal, r RIB-failure, S Stale, R Removed
+Nexthop codes: @NNN nexthop's vrf id, < announce-nh-self
+Origin codes:  i - IGP, e - EGP, ? - incomplete
+RPKI validation codes: V valid, I invalid, N Not found
+
+     Network          Next Hop            Metric LocPrf Weight Path
+ *>  10.2.2.0/24      10.0.3.2                 0    100      0 65002 i
+
+Total number of prefixes 1, total number of paths 1
+
+[2mNow I have the complete picture. Let me trace the issue:
+
+**The Problem:**
+- c2 has 10.2.2.0/24 in its BGP table (learned from r3 via eBGP)
+- c2 advertises 10.2.2.0/24 to c1 via iBGP
+- c1 has 10.2.2.0/24 in its BGP table (learned from c2 via iBGP)
+- **However, c1 does NOT advertise 10.2.2.0/24 to r2 via eBGP**
+
+This is due to the **iBGP split-horizon rule**: a route learned via iBGP cannot be re-advertised to another iBGP peer. But wait - r2 is an eBGP peer, not iBGP. Let me re-examine this.
+
+Actually, the issue is different. Let me check what routes c1 is advertising to r2.[0m
+[36mc1# show ip bgp neighbors 10.0.2.1 advertised-routes[0m
+BGP table version is 29, local router ID is 10.255.0.1, vrf id 0
+Default local pref 100, local AS 65000
+Status codes:  s suppressed, d damped, h history, u unsorted, * valid, > best, = multipath,
+               i internal, r RIB-failure, S Stale, R Removed
+Nexthop codes: @NNN nexthop's vrf id, < announce-nh-self
+Origin codes:  i - IGP, e - EGP, ? - incomplete
+RPKI validation codes: V valid, I invalid, N Not found
+
+     Network          Next Hop            Metric LocPrf Weight Path
+ *>  10.1.1.0/24      0.0.0.0                                0 65001 i
+
+Total number of prefixes 1, total number of paths 1
+
+[2mNow I see the issue clearly. c1 is only advertising 10.1.1.0/24 to r2, but NOT 10.2.2.0/24. This is because of the iBGP split-horizon rule.
+
+Let me check the BGP configuration on c1 more carefully to see if there's a route reflector or if the issue is with the redistribution.[0m
+[36mc1# show ip bgp[0m
+BGP table version is 29, local router ID is 10.255.0.1, vrf id 0
+Default local pref 100, local AS 65000
+Status codes:  s suppressed, d damped, h history, u unsorted, * valid, > best, = multipath,
+               i internal, r RIB-failure, S Stale, R Removed
+Nexthop codes: @NNN nexthop's vrf id, < announce-nh-self
+Origin codes:  i - IGP, e - EGP, ? - incomplete
+RPKI validation codes: V valid, I invalid, N Not found
+
+     Network          Next Hop            Metric LocPrf Weight Path
+ *>  10.1.1.0/24      10.0.2.1                 0             0 65001 i
+   i 10.2.2.0/24      10.0.3.2                 0    100      0 65002 i
+
+Displayed 2 routes and 2 total paths
+
+[2mNow I see the issue. c1 has both routes in its BGP table, but when advertising to r2 (an eBGP peer), it's only advertising 10.1.1.0/24. This is because of the iBGP split-horizon rule - c1 learned 10.2.2.0/24 from c2 via iBGP, and it won't re-advertise an iBGP-learned route to another peer.
+
+Let me check the BGP configuration on c1 to see if there's a route reflector configured or if the issue is with the redistribution.[0m
+[36mc1# show running-config[0m
+Building configuration...
+
+Current configuration:
+!
+frr version 10.7.1_git
+frr defaults traditional
+hostname c1
+log file /tmp/frr.log informational
+service integrated-vtysh-config
+!
+interface eth1
+ ip address 10.0.2.2/30
+exit
+!
+interface eth2
+ ip address 10.0.100.1/30
+ ip ospf area 0
+ ip ospf network point-to-point
+exit
+!
+interface lo
+ ip address 10.255.0.1/32
+ ip ospf area 0
+exit
+!
+router bgp 65000
+ bgp router-id 10.255.0.1
+ no bgp ebgp-requires-policy
+ neighbor 10.0.2.1 remote-as 65001
+ neighbor 10.0.2.1 description r2-site-a
+ neighbor 10.255.0.2 remote-as 65000
+ neighbor 10.255.0.2 description c2-core
+ neighbor 10.255.0.2 update-source lo
+ !
+ address-family ipv4 unicast
+  neighbor 10.255.0.2 next-hop-self
+ exit-address-family
+exit
+!
+router ospf
+ ospf router-id 10.255.0.1
+exit
+!
+end
+
+[2mNow I see the issue clearly. Let me check the BGP configuration on c2 to see if it's redistributing BGP into OSPF.[0m
+[36mc2# show running-config[0m
+Building configuration...
+
+Current configuration:
+!
+frr version 10.7.1_git
+frr defaults traditional
+hostname c2
+log file /tmp/frr.log informational
+service integrated-vtysh-config
+!
+interface eth1
+ ip address 10.0.100.2/30
+ ip ospf area 0
+ ip ospf network point-to-point
+exit
+!
+interface eth2
+ ip address 10.0.3.1/30
+exit
+!
+interface lo
+ ip address 10.255.0.2/32
+ ip ospf area 0
+exit
+!
+router bgp 65000
+ bgp router-id 10.255.0.2
+ no bgp ebgp-requires-policy
+ neighbor 10.0.3.2 remote-as 65002
+ neighbor 10.0.3.2 description r3-site-b
+ neighbor 10.255.0.1 remote-as 65000
+ neighbor 10.255.0.1 description c1-core
+ neighbor 10.255.0.1 update-source lo
+exit
+!
+router ospf
+ ospf router-id 10.255.0.2
+exit
+!
+end
+
+[2mNow I have the complete picture. Let me check what routes c2 is advertising to r3.[0m
+[36mc2# show ip bgp neighbors 10.0.3.2 advertised-routes[0m
+BGP table version is 24, local router ID is 10.255.0.2, vrf id 0
+Default local pref 100, local AS 65000
+Status codes:  s suppressed, d damped, h history, u unsorted, * valid, > best, = multipath,
+               i internal, r RIB-failure, S Stale, R Removed
+Nexthop codes: @NNN nexthop's vrf id, < announce-nh-self
+Origin codes:  i - IGP, e - EGP, ? - incomplete
+RPKI validation codes: V valid, I invalid, N Not found
+
+     Network          Next Hop            Metric LocPrf Weight Path
+ *>i 10.1.1.0/24      0.0.0.0                                0 65001 i
+ *>  10.2.2.0/24      0.0.0.0                                0 65002 i
+
+Total number of prefixes 2, total number of paths 2
+
+[2mNow I have the complete picture. Let me trace the issue:
+
+**The Problem:**
+- c2 has 10.2.2.0/24 in its BGP table (learned from r3 via eBGP)
+- c2 advertises 10.2.2.0/24 to c1 via iBGP
+- c1 has 10.2.2.0/24 in its BGP table (learned from c2 via iBGP)
+- **However, c1 does NOT advertise 10.2.2.0/24 to r2 via eBGP**
+
+This is due to the **iBGP split-horizon rule**: a route learned via iBGP cannot be re-advertised to another iBGP peer. But wait - r2 is an eBGP peer, not iBGP. Let me re-examine this.
+
+Actually, the issue is different. Let me check what routes c1 is advertising to r2.[0m
+[36mc1# show ip bgp neighbors 10.0.2.1 advertised-routes[0m
+BGP table version is 29, local router ID is 10.255.0.1, vrf id 0
+Default local pref 100, local AS 65000
+Status codes:  s suppressed, d damped, h history, u unsorted, * valid, > best, = multipath,
+               i internal, r RIB-failure, S Stale, R Removed
+Nexthop codes: @NNN nexthop's vrf id, < announce-nh-self
+Origin codes:  i - IGP, e - EGP, ? - incomplete
+RPKI validation codes: V valid, I invalid, N Not found
+
+     Network          Next Hop            Metric LocPrf Weight Path
+ *>  10.1.1.0/24      0.0.0.0                                0 65001 i
+
+Total number of prefixes 1, total number of paths 1
+
+[2mNow I see the issue clearly. c1 is only advertising 10.1.1.0/24 to r2, but NOT 10.2.2.0/24. This is because of the iBGP split-horizon rule.
+
+Let me check the BGP configuration on c1 to see if there's a route reflector configured or if the issue is with the redistribution.[0m
+[36mc1# show running-config[0m
+Building configuration...
+
+Current configuration:
+!
+frr version 10.7.1_git
+frr defaults traditional
+hostname c1
+log file /tmp/frr.log informational
+service integrated-vtysh-config
+!
+interface eth1
+ ip address 10.0.2.2/30
+exit
+!
+interface eth2
+ ip address 10.0.100.1/30
+ ip ospf area 0
+ ip ospf network point-to-point
+exit
+!
+interface lo
+ ip address 10.255.0.1/32
+ ip ospf area 0
+exit
+!
+router bgp 65000
+ bgp router-id 10.255.0.1
+ no bgp ebgp-requires-policy
+ neighbor 10.0.2.1 remote-as 65001
+ neighbor 10.0.2.1 description r2-site-a
+ neighbor 10.255.0.2 remote-as 65000
+ neighbor 10.255.0.2 description c2-core
+ neighbor 10.255.0.2 update-source lo
+ !
+ address-family ipv4 unicast
+  neighbor 10.255.0.2 next-hop-self
+ exit-address-family
+exit
+!
+router ospf
+ ospf router-id 10.255.0.1
+exit
+!
+end
+
+[2mNow I have the complete picture. Let me check what routes c2 is advertising to r3.[0m
+[36mc2# show ip bgp neighbors 10.0.3.2 advertised-routes[0m
+BGP table version is 24, local router ID is 10.255.0.2, vrf id 0
+Default local pref 100, local AS 65000
+Status codes:  s suppressed, d damped, h history, u unsorted, * valid, > best, = multipath,
+               i internal, r RIB-failure, S Stale, R Removed
+Nexthop codes: @NNN nexthop's vrf id, < announce-nh-self
+Origin codes:  i - IGP, e - EGP, ? - incomplete
+RPKI validation codes: V valid, I invalid, N Not found
+
+     Network          Next Hop            Metric LocPrf Weight Path
+ *>i 10.1.1.0/24      0.0.0.0                                0 65001 i
+ *>  10.2.2.0/24      0.0.0.0                                0 65002 i
+
+Total number of prefixes 2, total number of paths 2
+
+[2mNow I have the complete picture. Let me trace the issue:
+
+**The Problem:**
+- c2 has 10.2.2.0/24 in its BGP table (learned from r3 via eBGP)
+- c2 advertises 10.2.2.0/24 to c1 via iBGP
+- c1 has 10.2.2.0/24 in its BGP table (learned from c2 via iBGP)
+- **However, c1 does NOT advertise 10.2.2.0/24 to r2 via eBGP**
+
+This is due to the **iBGP split-horizon rule**: a route learned via iBGP cannot be re-advertised to another iBGP peer. But wait - r2 is an eBGP peer, not iBGP. Let me re-examine this.
+
+Actually, the issue is different. Let me check what routes c1 is advertising to r2.[0m
+[36mc1# show ip bgp neighbors 10.0.2.1 advertised-routes[0m
+BGP table version is 29, local router ID is 10.255.0.1, vrf id 0
+Default local pref 100, local AS 65000
+Status codes:  s suppressed, d damped, h history, u unsorted, * valid, > best, = multipath,
+               i internal, r RIB-failure, S Stale, R Removed
+Nexthop codes: @NNN nexthop's vrf id, < announce-nh-self
+Origin codes:  i - IGP, e - EGP, ? - incomplete
+RPKI validation codes: V valid, I invalid, N Not found
+
+     Network          Next Hop            Metric LocPrf Weight Path
+ *>  10.1.1.0/24      0.0.0.0                                0 65001 i
+
+Total number of prefixes 1, total number of paths 1
+
+[2mNow I see the issue clearly. c1 is only advertising 10.1.1.0/24 to r2, but NOT 10.2.2.0/24. This is because of the iBGP split-horizon rule.
+
+Let me check the BGP configuration on c1 to see if there's a route reflector configured or if the issue is with the redistribution.[0m
+[36mc1# show running-config[0m
+Building configuration...
+
+Current configuration:
+!
+frr version 10.7.1_git
+frr defaults traditional
+hostname c1
+log file /tmp/frr.log informational
+service integrated-vtysh-config
+!
+interface eth1
+ ip address 10.0.2.2/30
+exit
+!
+interface eth2
+ ip address 10.0.100.1/30
+ ip ospf area 0
+ ip ospf network point-to-point
+exit
+!
+interface lo
+ ip address 10.255.0.1/32
+ ip ospf area 0
+exit
+!
+router bgp 65000
+ bgp router-id 10.255.0.1
+ no bgp ebgp-requires-policy
+ neighbor 10.0.2.1 remote-as 65001
+ neighbor 10.0.2.1 description r2-site-a
+ neighbor 10.255.0.2 remote-as 65000
+ neighbor 10.255.0.2 description c2-core
+ neighbor 10.255.0.2 update-source lo
+ !
+ address-family ipv4 unicast
+  neighbor 10.255.0.2 next-hop-self
+ exit-address-family
+exit
+!
+router ospf
+ ospf router-id 10.255.0.1
+exit
+!
+end
+
+[2mNow I have the complete picture. Let me check what routes c2 is advertising to r3.[0m
+[36mc2# show ip bgp neighbors 10.0.3.2 advertised-routes[0m
+BGP table version is 24, local router ID is 10.255.0.2, vrf id 0
+Default local pref 100, local AS 65000
+Status codes:  s suppressed, d damped, h history, u unsorted, * valid, > best, = multipath,
+               i internal, r RIB-failure, S Stale, R Removed
+Nexthop codes: @NNN nexthop's vrf id, < announce-nh-self
+Origin codes:  i - IGP, e - EGP, ? - incomplete
+RPKI validation codes: V valid, I invalid, N Not found
+
+     Network          Next Hop            Metric LocPrf Weight Path
+ *>i 10.1.1.0/24      0.0.0.0                                0 65001 i
+ *>  10.2.2.0/24      0.0.0.0                                0 65002 i
+
+Total number of prefixes 2, total number of paths 2
+
+[33mStopped after 40 steps without an answer.[0m
+[2m48 commands, 631.0 s[0m

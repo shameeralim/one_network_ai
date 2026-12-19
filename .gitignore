@@ -1,0 +1,6 @@
+# containerlab runtime folder (certs, generated inventories, local paths)
+clab-*/
+.clab*
+__pycache__/
+*.pyc
+.DS_Store

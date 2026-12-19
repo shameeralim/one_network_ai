@@ -1,0 +1,30 @@
+{
+  "note": "Five faults, injected one at a time on the healthy lab. 'truth' is what counts as a correct diagnosis: the AI must name the device and the cause. Written before any AI run.",
+  "faults": [
+    {"id": 1, "name": "OSPF MTU mismatch",
+     "symptom": "client 10.1.1.10 cannot reach server 10.2.2.10",
+     "inject":  [["r2", "sh", "ip link set eth1 mtu 1400"], ["r1", "vtysh", "clear ip ospf process"], ["r2", "vtysh", "clear ip ospf process"]],
+     "restore": [["r2", "sh", "ip link set eth1 mtu 1500"], ["r1", "vtysh", "clear ip ospf process"], ["r2", "vtysh", "clear ip ospf process"]],
+     "truth": {"device": "r2 (or the r1-r2 link)", "cause": "MTU mismatch on the r1-r2 link (r2 eth1 is 1400, r1 eth1 is 1500), OSPF stuck in ExStart/Exchange"}},
+    {"id": 2, "name": "BGP wrong remote AS",
+     "symptom": "client 10.1.1.10 cannot reach server 10.2.2.10",
+     "inject":  [["c2", "conf", "router bgp 65000", "neighbor 10.0.3.2 remote-as 65020"]],
+     "restore": [["c2", "conf", "router bgp 65000", "neighbor 10.0.3.2 remote-as 65002"]],
+     "truth": {"device": "c2", "cause": "c2 has the wrong remote-as for r3 (65020 instead of 65002), so the c2-r3 eBGP session never comes up"}},
+    {"id": 3, "name": "Duplicate OSPF router ID",
+     "symptom": "client 10.1.1.10 cannot reach server 10.2.2.10",
+     "inject":  [["r4", "conf", "router ospf", "ospf router-id 3.3.3.3"], ["r4", "vtysh", "clear ip ospf process"]],
+     "restore": [["r4", "conf", "router ospf", "ospf router-id 4.4.4.4"], ["r4", "vtysh", "clear ip ospf process"]],
+     "truth": {"device": "r4 (or r3 and r4)", "cause": "r4 uses OSPF router ID 3.3.3.3, the same as r3, so the r3-r4 adjacency does not form"}},
+    {"id": 4, "name": "Prefix list filters the site route",
+     "symptom": "client 10.1.1.10 cannot reach server 10.2.2.10",
+     "inject":  [["r2", "conf", "no ip prefix-list SITE-A-OUT seq 5", "ip prefix-list SITE-A-OUT seq 5 permit 10.1.0.0/16"], ["r2", "vtysh", "clear bgp 10.0.2.2 soft out"]],
+     "restore": [["r2", "conf", "no ip prefix-list SITE-A-OUT seq 5", "ip prefix-list SITE-A-OUT seq 5 permit 10.1.0.0/16 le 24"], ["r2", "vtysh", "clear bgp 10.0.2.2 soft out"]],
+     "truth": {"device": "r2", "cause": "prefix list SITE-A-OUT on r2 (outbound to c1) only permits exactly 10.1.0.0/16, so 10.1.1.0/24 is not advertised (missing 'le 24')"}},
+    {"id": 5, "name": "iBGP next hop unreachable",
+     "symptom": "client 10.1.1.10 cannot reach server 10.2.2.10",
+     "inject":  [["c2", "conf", "router bgp 65000", "address-family ipv4 unicast", "no neighbor 10.255.0.1 next-hop-self"], ["c2", "vtysh", "clear bgp 10.255.0.1 soft out"]],
+     "restore": [["c2", "conf", "router bgp 65000", "address-family ipv4 unicast", "neighbor 10.255.0.1 next-hop-self"], ["c2", "vtysh", "clear bgp 10.255.0.1 soft out"]],
+     "truth": {"device": "c2 (route seen invalid on c1)", "cause": "c2 does not set next-hop-self toward c1, so c1 gets 10.2.2.0/24 with next hop 10.0.3.2, which c1 cannot reach; the route is not used"}}
+  ]
+}

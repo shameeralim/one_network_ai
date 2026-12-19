@@ -1,0 +1,828 @@
+[1mProblem:[0m client 10.1.1.10 cannot reach server 10.2.2.10
+
+[2mI'll systematically trace the path from client to server, checking each hop's routing and control plane. Let me start by examining the routing tables and OSPF/BGP neighbor states on each router.
+
+**Step 1: Check r1 (client gateway) - routing and interfaces**[0m
+[36mr1# show ip route[0m
+Codes: K - kernel route, C - connected, L - local, S - static,
+       R - RIP, O - OSPF, I - IS-IS, B - BGP, E - EIGRP, N - NHRP,
+       T - Table, v - VNC, V - VNC-Direct, A - Babel, F - PBR,
+       f - OpenFabric, t - Table-Direct,
+       > - selected route, * - FIB route, q - queued, r - rejected, b - backup
+       t - trapped, o - offload failure
+
+IPv4 unicast VRF default:
+L * 1.1.1.1/32 is directly connected, lo, weight 1, 01:23:02
+C>* 1.1.1.1/32 is directly connected, lo, weight 1, 01:23:02
+O>* 2.2.2.2/32 [110/10] via 10.0.12.2, eth1, weight 1, 01:12:13
+C>* 10.0.12.0/30 is directly connected, eth1, weight 1, 01:23:02
+L>* 10.0.12.1/32 is directly connected, eth1, weight 1, 01:23:02
+C>* 10.1.1.0/24 is directly connected, eth2, weight 1, 01:23:01
+L>* 10.1.1.1/32 is directly connected, eth2, weight 1, 01:23:01
+C>* 172.20.20.0/24 is directly connected, eth0, weight 1, 01:23:02
+L>* 172.20.20.8/32 is directly connected, eth0, weight 1, 01:23:02
+
+[36mr1# show ip ospf neighbor[0m
+Neighbor ID     Pri State           Up Time         Dead Time Address         Interface                        RXmtL RqstL DBsmL
+2.2.2.2           1 Full/-          1h12m18s          33.575s 10.0.12.2       eth1:10.0.12.1                       0     0     0
+
+[2mr1 has OSPF neighbor to r2 (2.2.2.2) and can reach it. But I notice r1 has no route to 10.2.2.0/24 (Site B server). Let me check r2's routing.[0m
+[36mr2# show ip route[0m
+Codes: K - kernel route, C - connected, L - local, S - static,
+       R - RIP, O - OSPF, I - IS-IS, B - BGP, E - EIGRP, N - NHRP,
+       T - Table, v - VNC, V - VNC-Direct, A - Babel, F - PBR,
+       f - OpenFabric, t - Table-Direct,
+       > - selected route, * - FIB route, q - queued, r - rejected, b - backup
+       t - trapped, o - offload failure
+
+IPv4 unicast VRF default:
+O>* 1.1.1.1/32 [110/10] via 10.0.12.1, eth1, weight 1, 01:12:17
+L * 2.2.2.2/32 is directly connected, lo, weight 1, 01:23:05
+C>* 2.2.2.2/32 is directly connected, lo, weight 1, 01:23:05
+C>* 10.0.2.0/30 is directly connected, eth2, weight 1, 01:23:05
+L>* 10.0.2.1/32 is directly connected, eth2, weight 1, 01:23:05
+C>* 10.0.12.0/30 is directly connected, eth1, weight 1, 01:23:05
+L>* 10.0.12.2/32 is directly connected, eth1, weight 1, 01:23:05
+O>* 10.1.1.0/24 [110/20] via 10.0.12.1, eth1, weight 1, 01:12:17
+C>* 172.20.20.0/24 is directly connected, eth0, weight 1, 01:23:05
+L>* 172.20.20.9/32 is directly connected, eth0, weight 1, 01:23:05
+
+[36mr2# show ip ospf neighbor[0m
+Neighbor ID     Pri State           Up Time         Dead Time Address         Interface                        RXmtL RqstL DBsmL
+1.1.1.1           1 Full/-          1h12m22s          39.761s 10.0.12.1       eth1:10.0.12.2                       0     0     0
+
+[2mr2 has no route to 10.2.2.0/24 (Site B). Let me check the BGP status on r2 and the core routers.[0m
+[36mr2# show ip bgp summary[0m
+IPv4 Unicast Summary:
+BGP router identifier 2.2.2.2, local AS number 65001 VRF default vrf-id 0
+BGP table version 21
+RIB entries 1, using 160 bytes of memory
+Peers 1, using 23 KiB of memory
+
+Neighbor        V         AS   MsgRcvd   MsgSent   TblVer  InQ OutQ  Up/Down State/PfxRcd   PfxSnt Desc
+10.0.2.2        4      65000       111       100       20    0    0 01:23:09            0        1 c1-core
+
+Total number of neighbors 1
+
+[36mc1# show ip bgp summary[0m
+IPv4 Unicast Summary:
+BGP router identifier 10.255.0.1, local AS number 65000 VRF default vrf-id 0
+BGP table version 25
+RIB entries 1, using 160 bytes of memory
+Peers 2, using 46 KiB of memory
+
+Neighbor        V         AS   MsgRcvd   MsgSent   TblVer  InQ OutQ  Up/Down State/PfxRcd   PfxSnt Desc
+10.0.2.1        4      65001        99       111       25    0    0 01:23:09            1        1 r2-site-a
+10.255.0.2      4      65000       100        98       24    0    0 01:22:55            0        1 c2-core
+
+Total number of neighbors 2
+
+[2mI see that r2 has a BGP session to c1 but only 0 prefixes received. Let me check c1 and c2's BGP tables and routes.[0m
+[36mc1# show ip route[0m
+Codes: K - kernel route, C - connected, L - local, S - static,
+       R - RIP, O - OSPF, I - IS-IS, B - BGP, E - EIGRP, N - NHRP,
+       T - Table, v - VNC, V - VNC-Direct, A - Babel, F - PBR,
+       f - OpenFabric, t - Table-Direct,
+       > - selected route, * - FIB route, q - queued, r - rejected, b - backup
+       t - trapped, o - offload failure
+
+IPv4 unicast VRF default:
+C>* 10.0.2.0/30 is directly connected, eth1, weight 1, 01:23:16
+L>* 10.0.2.2/32 is directly connected, eth1, weight 1, 01:23:16
+C>* 10.0.100.0/30 is directly connected, eth2, weight 1, 01:23:16
+L>* 10.0.100.1/32 is directly connected, eth2, weight 1, 01:23:16
+B>* 10.1.1.0/24 [20/0] via 10.0.2.1, eth1, weight 1, 00:23:49
+L * 10.255.0.1/32 is directly connected, lo, weight 1, 01:23:16
+C>* 10.255.0.1/32 is directly connected, lo, weight 1, 01:23:16
+O>* 10.255.0.2/32 [110/10] via 10.0.100.2, eth2, weight 1, 01:23:01
+C>* 172.20.20.0/24 is directly connected, eth0, weight 1, 01:23:16
+L>* 172.20.20.5/32 is directly connected, eth0, weight 1, 01:23:16
+
+[36mc2# show ip route[0m
+Codes: K - kernel route, C - connected, L - local, S - static,
+       R - RIP, O - OSPF, I - IS-IS, B - BGP, E - EIGRP, N - NHRP,
+       T - Table, v - VNC, V - VNC-Direct, A - Babel, F - PBR,
+       f - OpenFabric, t - Table-Direct,
+       > - selected route, * - FIB route, q - queued, r - rejected, b - backup
+       t - trapped, o - offload failure
+
+IPv4 unicast VRF default:
+C>* 10.0.3.0/30 is directly connected, eth2, weight 1, 01:23:16
+L>* 10.0.3.1/32 is directly connected, eth2, weight 1, 01:23:16
+C>* 10.0.100.0/30 is directly connected, eth1, weight 1, 01:23:16
+L>* 10.0.100.2/32 is directly connected, eth1, weight 1, 01:23:16
+B>  10.1.1.0/24 [200/0] via 10.255.0.1 (recursive), weight 1, 00:23:49
+  *                       via 10.0.100.1, eth1, weight 1, 00:23:49
+O>* 10.255.0.1/32 [110/10] via 10.0.100.1, eth1, weight 1, 01:23:01
+L * 10.255.0.2/32 is directly connected, lo, weight 1, 01:23:16
+C>* 10.255.0.2/32 is directly connected, lo, weight 1, 01:23:16
+C>* 172.20.20.0/24 is directly connected, eth0, weight 1, 01:23:16
+L>* 172.20.20.6/32 is directly connected, eth0, weight 1, 01:23:16
+
+[2mI notice c2 has no route to 10.2.2.0/24 (Site B server). Let me check r3 and r4.[0m
+[36mr3# show ip route[0m
+Codes: K - kernel route, C - connected, L - local, S - static,
+       R - RIP, O - OSPF, I - IS-IS, B - BGP, E - EIGRP, N - NHRP,
+       T - Table, v - VNC, V - VNC-Direct, A - Babel, F - PBR,
+       f - OpenFabric, t - Table-Direct,
+       > - selected route, * - FIB route, q - queued, r - rejected, b - backup
+       t - trapped, o - offload failure
+
+IPv4 unicast VRF default:
+L * 3.3.3.3/32 is directly connected, lo, weight 1, 01:23:23
+C>* 3.3.3.3/32 is directly connected, lo, weight 1, 01:23:23
+C>* 10.0.3.0/30 is directly connected, eth1, weight 1, 01:23:23
+L>* 10.0.3.2/32 is directly connected, eth1, weight 1, 01:23:23
+C>* 10.0.34.0/30 is directly connected, eth2, weight 1, 01:23:23
+L>* 10.0.34.1/32 is directly connected, eth2, weight 1, 01:23:23
+B>* 10.1.1.0/24 [20/0] via 10.0.3.1, eth1, weight 1, 00:23:56
+C>* 172.20.20.0/24 is directly connected, eth0, weight 1, 01:23:24
+L>* 172.20.20.2/32 is directly connected, eth0, weight 1, 01:23:24
+
+[36mr3# show ip bgp summary[0m
+IPv4 Unicast Summary:
+BGP router identifier 3.3.3.3, local AS number 65002 VRF default vrf-id 0
+BGP table version 21
+RIB entries 2, using 320 bytes of memory
+Peers 1, using 23 KiB of memory
+
+Neighbor        V         AS   MsgRcvd   MsgSent   TblVer  InQ OutQ  Up/Down State/PfxRcd   PfxSnt Desc
+10.0.3.1        4      65000       127       121       21    0    0 01:04:34            1        1 c2-core
+
+Total number of neighbors 1
+
+[2mr3 has a route to 10.1.1.0/24 but no route to 10.2.2.0/24. Let me check r4.[0m
+[36mr4# show ip route[0m
+Codes: K - kernel route, C - connected, L - local, S - static,
+       R - RIP, O - OSPF, I - IS-IS, B - BGP, E - EIGRP, N - NHRP,
+       T - Table, v - VNC, V - VNC-Direct, A - Babel, F - PBR,
+       f - OpenFabric, t - Table-Direct,
+       > - selected route, * - FIB route, q - queued, r - rejected, b - backup
+       t - trapped, o - offload failure
+
+IPv4 unicast VRF default:
+L * 4.4.4.4/32 is directly connected, lo, weight 1, 01:23:31
+C>* 4.4.4.4/32 is directly connected, lo, weight 1, 01:23:31
+C>* 10.0.34.0/30 is directly connected, eth1, weight 1, 01:23:31
+L>* 10.0.34.2/32 is directly connected, eth1, weight 1, 01:23:31
+C>* 10.2.2.0/24 is directly connected, eth2, weight 1, 01:23:31
+L>* 10.2.2.1/32 is directly connected, eth2, weight 1, 01:23:31
+C>* 172.20.20.0/24 is directly connected, eth0, weight 1, 01:23:31
+L>* 172.20.20.3/32 is directly connected, eth0, weight 1, 01:23:31
+
+[36mr4# show ip bgp summary[0m
+bgpd is not running
+
+[2m**Found it!** r4 is not running BGP. Let me verify the OSPF status on r4 and check if r3 has a route to 10.2.2.0/24.[0m
+[36mr4# show ip ospf neighbor[0m
+Neighbor ID     Pri State           Up Time         Dead Time Address         Interface                        RXmtL RqstL DBsmL
+
+[36mr3# show ip ospf neighbor[0m
+Neighbor ID     Pri State           Up Time         Dead Time Address         Interface                        RXmtL RqstL DBsmL
+
+[36mr4# show ip ospf database[0m
+OSPF Router with ID (3.3.3.3)
+
+                Router Link States (Area 0.0.0.0)
+
+Link ID         ADV Router      Age  Seq#       CkSum  Link count
+3.3.3.3        3.3.3.3           23 0x80000009 0x2b8c 3
+
+                AS External Link States
+
+Link ID         ADV Router      Age  Seq#       CkSum  Route
+
+[36mr3# show ip ospf database[0m
+OSPF Router with ID (3.3.3.3)
+
+                Router Link States (Area 0.0.0.0)
+
+Link ID         ADV Router      Age  Seq#       CkSum  Link count
+3.3.3.3        3.3.3.3           25 0x80000009 0x1cc5 2
+
+                AS External Link States
+
+Link ID         ADV Router      Age  Seq#       CkSum  Route
+10.1.1.0       3.3.3.3         1460 0x80000001 0xb7ee E2 10.1.1.0/24 [0x0]
+
+[2mNow I can see the full picture. Let me check the OSPF configuration on r3 and r4 to understand the issue better.[0m
+[36mr3# show running-config[0m
+Building configuration...
+
+Current configuration:
+!
+frr version 10.7.1_git
+frr defaults traditional
+hostname r3
+log file /tmp/frr.log informational
+service integrated-vtysh-config
+!
+interface eth1
+ ip address 10.0.3.2/30
+exit
+!
+interface eth2
+ ip address 10.0.34.1/30
+ ip ospf area 0
+ ip ospf network point-to-point
+exit
+!
+interface lo
+ ip address 3.3.3.3/32
+ ip ospf area 0
+exit
+!
+router bgp 65002
+ bgp router-id 3.3.3.3
+ no bgp ebgp-requires-policy
+ neighbor 10.0.3.1 remote-as 65000
+ neighbor 10.0.3.1 description c2-core
+ !
+ address-family ipv4 unicast
+  network 10.2.2.0/24
+ exit-address-family
+exit
+!
+router ospf
+ ospf router-id 3.3.3.3
+ redistribute bgp
+exit
+!
+end
+
+[36mr4# show running-config[0m
+Building configuration...
+
+Current configuration:
+!
+frr version 10.7.1_git
+frr defaults traditional
+hostname r4
+log file /tmp/frr.log informational
+service integrated-vtysh-config
+!
+interface eth1
+ ip address 10.0.34.2/30
+ ip ospf area 0
+ ip ospf network point-to-point
+exit
+!
+interface eth2
+ ip address 10.2.2.1/24
+ ip ospf area 0
+ ip ospf passive
+exit
+!
+interface lo
+ ip address 4.4.4.4/32
+ ip ospf area 0
+exit
+!
+router ospf
+ ospf router-id 3.3.3.3
+exit
+!
+end
+
+[2mNow I can see the issue clearly. Let me check r3's OSPF adjacency with r4:[0m
+[36mr3# show ip ospf interface[0m
+eth2 is up
+  ifindex 51, MTU 1500 bytes, BW 10000 Mbit <UP,LOWER_UP,BROADCAST,RUNNING,MULTICAST>
+  Internet Address 10.0.34.1/30, Broadcast 10.0.34.3, Area 0.0.0.0
+  MTU mismatch detection: enabled
+  Router ID 3.3.3.3, Network Type POINTOPOINT, Cost: 10
+  Transmit Delay is 1 sec, State Point-To-Point, Priority 1
+  No backup designated router on this network
+  Multicast group memberships: OSPFAllRouters
+  Timer intervals configured, Hello 10s, Dead 40s, Wait 40s, Retransmit 5
+    Hello due in 7.100s
+  Neighbor Count is 0, Adjacent neighbor count is 0
+  Graceful Restart hello delay: 10s
+  LSA retransmissions: 3
+lo is up
+  ifindex 1, MTU 65536 bytes, BW 0 Mbit <UP,LOWER_UP,LOOPBACK,RUNNING>
+  Internet Address 3.3.3.3/32, Broadcast 3.3.3.3, Area 0.0.0.0
+  MTU mismatch detection: enabled
+  Router ID 3.3.3.3, Network Type LOOPBACK, Cost: 0
+  Transmit Delay is 1 sec, State Loopback, Priority 1
+  No backup designated router on this network
+  Multicast group memberships: <None>
+  Timer intervals configured, Hello 10s, Dead 40s, Wait 40s, Retransmit 5
+    Hello due in inactive
+  Neighbor Count is 0, Adjacent neighbor count is 0
+  Graceful Restart hello delay: 10s
+  LSA retransmissions: 0
+
+[2mNow I see the problem. r3's eth2 (10.0.34.1/30) has **no OSPF configured** - it's not in area 0. Looking at r3's config, the `ip ospf area 0` is only on eth2 and lo, but there's no `network` statement in the OSPF router config to include the 10.0.34.0/30 subnet. Meanwhile, r4 has OSPF on eth1 (10.0.34.2/30) but r3 doesn't have OSPF on its eth2 interface (the link between r3 and r4).
+
+Wait, let me re-read the config. r3's config shows `ip ospf area 0` on eth2 but there's no OSPF neighbor adjacency. Let me check r4's OSPF interfaces:[0m
+[36mr4# show ip ospf interface[0m
+eth1 is up
+  ifindex 50, MTU 1500 bytes, BW 10000 Mbit <UP,LOWER_UP,BROADCAST,RUNNING,MULTICAST>
+  Internet Address 10.0.34.2/30, Broadcast 10.0.34.3, Area 0.0.0.0
+  MTU mismatch detection: enabled
+  Router ID 3.3.3.3, Network Type POINTOPOINT, Cost: 10
+  Transmit Delay is 1 sec, State Point-To-Point, Priority 1
+  No backup designated router on this network
+  Multicast group memberships: OSPFAllRouters
+  Timer intervals configured, Hello 10s, Dead 40s, Wait 40s, Retransmit 5
+    Hello due in 5.503s
+  Neighbor Count is 0, Adjacent neighbor count is 0
+  Graceful Restart hello delay: 10s
+  LSA retransmissions: 3
+eth2 is up
+  ifindex 48, MTU 1500 bytes, BW 10000 Mbit <UP,LOWER_UP,BROADCAST,RUNNING,MULTICAST>
+  Internet Address 10.2.2.1/24, Broadcast 10.2.2.255, Area 0.0.0.0
+  MTU mismatch detection: enabled
+  Router ID 3.3.3.3, Network Type BROADCAST, Cost: 10
+  Transmit Delay is 1 sec, State DR, Priority 1
+  Designated Router (ID) 3.3.3.3 Interface Address 10.2.2.1/24
+  No backup designated router on this network
+  Multicast group memberships: <None>
+  Timer intervals configured, Hello 10s, Dead 40s, Wait 40s, Retransmit 5
+    No Hellos (Passive interface)
+  Neighbor Count is 0, Adjacent neighbor count is 0
+  Graceful Restart hello delay: 10s
+  LSA retransmissions: 0
+lo is up
+  ifindex 1, MTU 65536 bytes, BW 0 Mbit <UP,LOWER_UP,LOOPBACK,RUNNING>
+  Internet Address 4.4.4.4/32, Broadcast 4.4.4.4, Area 0.0.0.0
+  MTU mismatch detection: enabled
+  Router ID 3.3.3.3, Network Type LOOPBACK, Cost: 0
+  Transmit Delay is 1 sec, State Loopback, Priority 1
+  No backup designated router on this network
+  Multicast group memberships: <None>
+  Timer intervals configured, Hello 10s, Dead 40s, Wait 40s, Retransmit 5
+    Hello due in inactive
+  Neighbor Count is 0, Adjacent neighbor count is 0
+  Graceful Restart hello delay: 10s
+  LSA retransmissions: 0
+
+[2mNow I see the critical issue. Both r3 and r4 have **Router ID 3.3.3.3** and they have **no OSPF neighbors** on the 10.0.34.0/30 link. Looking at r3's config, the OSPF interface on eth2 (10.0.34.1/30) doesn't have `ip ospf area 0` configured - wait, let me re-read.
+
+Actually, looking more carefully at r3's config:
+- r3 eth2 has `ip ospf area 0` and `ip ospf network point-to-point`
+- r4 eth1 has `ip ospf area 0` and `ip ospf network point-to-point`
+
+But neither has any OSPF neighbors. The issue is that r3's OSPF config doesn't have a `network` statement to include the 10.0.34.0/30 subnet. Let me check:[0m
+[36mr3# show ip ospf[0m
+OSPF Routing Process, Router ID: 3.3.3.3
+ Supports only single TOS (TOS0) routes
+ This implementation conforms to RFC2328
+ RFC1583Compatibility flag is disabled
+ OpaqueCapability flag is disabled
+ Initial SPF scheduling delay 0 millisec(s)
+ Minimum hold time between consecutive SPFs 50 millisec(s)
+ Maximum hold time between consecutive SPFs 5000 millisec(s)
+ Hold time multiplier is currently 1
+ SPF algorithm last executed 1m04s ago
+ Last SPF duration 13 usecs
+ SPF timer is inactive
+ LSA minimum interval 5000 msecs
+ LSA minimum arrival 1000 msecs
+ Write Multiplier set to 20 
+ Refresh timer 10 secs
+ Maximum multiple paths(ECMP) supported 64
+ Administrative distance 110
+ This router is an ASBR (injecting external routing information)
+ Number of external LSA 1. Checksum Sum 0x0000b7ee
+ Number of opaque AS LSA 0. Checksum Sum 0x00000000
+ Number of areas attached to this router: 1
+ Area ID: 0.0.0.0 (Backbone)
+   Number of interfaces in this area: Total: 2, Active: 2
+   Number of fully adjacent neighbors in this area: 0
+   Area has no authentication
+   SPF algorithm executed 19 times
+   Number of LSA 1
+   Number of router LSA 1. Checksum Sum 0x00001cc5
+   Number of network LSA 0. Checksum Sum 0x00000000
+   Number of summary LSA 0. Checksum Sum 0x00000000
+   Number of ASBR summary LSA 0. Checksum Sum 0x00000000
+   Number of NSSA LSA 0. Checksum Sum 0x00000000
+   Number of opaque link LSA 0. Checksum Sum 0x00000000
+   Number of opaque area LSA 0. Checksum Sum 0x00000000
+
+[36mr4# show ip ospf[0m
+OSPF Routing Process, Router ID: 3.3.3.3
+ Supports only single TOS (TOS0) routes
+ This implementation conforms to RFC2328
+ RFC1583Compatibility flag is disabled
+ OpaqueCapability flag is disabled
+ Initial SPF scheduling delay 0 millisec(s)
+ Minimum hold time between consecutive SPFs 50 millisec(s)
+ Maximum hold time between consecutive SPFs 5000 millisec(s)
+ Hold time multiplier is currently 1
+ SPF algorithm last executed 1m50s ago
+ Last SPF duration 28 usecs
+ SPF timer is inactive
+ LSA minimum interval 5000 msecs
+ LSA minimum arrival 1000 msecs
+ Write Multiplier set to 20 
+ Refresh timer 10 secs
+ Maximum multiple paths(ECMP) supported 64
+ Administrative distance 110
+ Number of external LSA 0. Checksum Sum 0x00000000
+ Number of opaque AS LSA 0. Checksum Sum 0x00000000
+ Number of areas attached to this router: 1
+ Area ID: 0.0.0.0 (Backbone)
+   Number of interfaces in this area: Total: 3, Active: 3
+   Number of fully adjacent neighbors in this area: 0
+   Area has no authentication
+   SPF algorithm executed 15 times
+   Number of LSA 1
+   Number of router LSA 1. Checksum Sum 0x00002b8c
+   Number of network LSA 0. Checksum Sum 0x00000000
+   Number of summary LSA 0. Checksum Sum 0x00000000
+   Number of ASBR summary LSA 0. Checksum Sum 0x00000000
+   Number of NSSA LSA 0. Checksum Sum 0x00000000
+   Number of opaque link LSA 0. Checksum Sum 0x00000000
+   Number of opaque area LSA 0. Checksum Sum 0x00000000
+
+[2mNow I have the full picture. Both r3 and r4 have the **same Router ID (3.3.3.3)** and they have **zero OSPF neighbors**. The OSPF process on both routers shows "Number of fully adjacent neighbors in this area: 0". 
+
+The root cause is that r3 and r4 are not forming an OSPF adjacency on the 10.0.34.0/30 link. Looking at the configs:
+- r3 has `ip ospf area 0` on eth2 (10.0.34.1/30) ✓
+- r4 has `ip ospf area 0` on eth1 (10.0.34.2/30) ✓
+
+But both routers have Router ID 3.3.3.3, which means r4's OSPF router-id is also 3.3.3.3 (it should be 4.4.4.4). This is a router-id conflict. But more importantly, the OSPF process isn't forming adjacencies. Let me check if there's a network statement issue:[0m
+[36mr3# show running-config ospf[0m
+% Ambiguous command: show running-config ospf
+
+[36mr4# show running-config ospf[0m
+% Ambiguous command: show running-config ospf
+
+[36mr3# show ip ospf interface eth2[0m
+eth2 is up
+  ifindex 51, MTU 1500 bytes, BW 10000 Mbit <UP,LOWER_UP,BROADCAST,RUNNING,MULTICAST>
+  Internet Address 10.0.34.1/30, Broadcast 10.0.34.3, Area 0.0.0.0
+  MTU mismatch detection: enabled
+  Router ID 3.3.3.3, Network Type POINTOPOINT, Cost: 10
+  Transmit Delay is 1 sec, State Point-To-Point, Priority 1
+  No backup designated router on this network
+  Multicast group memberships: OSPFAllRouters
+  Timer intervals configured, Hello 10s, Dead 40s, Wait 40s, Retransmit 5
+    Hello due in 6.227s
+  Neighbor Count is 0, Adjacent neighbor count is 0
+  Graceful Restart hello delay: 10s
+  LSA retransmissions: 3
+
+[36mr4# show ip ospf interface eth1[0m
+eth1 is up
+  ifindex 50, MTU 1500 bytes, BW 10000 Mbit <UP,LOWER_UP,BROADCAST,RUNNING,MULTICAST>
+  Internet Address 10.0.34.2/30, Broadcast 10.0.34.3, Area 0.0.0.0
+  MTU mismatch detection: enabled
+  Router ID 3.3.3.3, Network Type POINTOPOINT, Cost: 10
+  Transmit Delay is 1 sec, State Point-To-Point, Priority 1
+  No backup designated router on this network
+  Multicast group memberships: OSPFAllRouters
+  Timer intervals configured, Hello 10s, Dead 40s, Wait 40s, Retransmit 5
+    Hello due in 7.995s
+  Neighbor Count is 0, Adjacent neighbor count is 0
+  Graceful Restart hello delay: 10s
+  LSA retransmissions: 3
+
+[2mNow I see the problem clearly. Both r3 and r4 have the **same OSPF Router ID (3.3.3.3)**. This is a router-id conflict that prevents OSPF adjacency formation. r4's OSPF router-id should be 4.4.4.4 but it's showing 3.3.3.3 instead.
+
+Looking at r4's config:
+```
+router ospf
+ ospf router-id 3.3.3.3
+```
+
+r4 has `ospf router-id 3.3.3.3` configured instead of `4.4.4.4`. This duplicate router-id prevents the OSPF adjacency from forming between r3 and r4, which means:
+1. r3 and r4 can't form an OSPF neighbor relationship
+2. r3 can't learn the 10.2.2.0/24 route via OSPF
+3. r3's BGP can't advertise 10.2.2.0/24 to c2 (since it doesn't have the route)
+
+Additionally, r4 has no BGP configured at all (`bgpd is not running`), so even if OSPF were working, r4 isn't redistributing its routes into BGP.
+
+But wait - the scenario says "Each site edge router (r2, r3) advertises its site LAN to the core with BGP and redistributes BGP into OSPF." So r3 should be advertising 10.2.2.0/24 via BGP to c2. Let me check r3's BGP config more carefully:[0m
+[36mr3# show ip bgp[0m
+BGP table version is 21, local router ID is 3.3.3.3, vrf id 0
+Default local pref 100, local AS 65002
+Status codes:  s suppressed, d damped, h history, u unsorted, * valid, > best, = multipath,
+               i internal, r RIB-failure, S Stale, R Removed
+Nexthop codes: @NNN nexthop's vrf id, < announce-nh-self
+Origin codes:  i - IGP, e - EGP, ? - incomplete
+RPKI validation codes: V valid, I invalid, N Not found
+
+     Network          Next Hop            Metric LocPrf Weight Path
+ *>  10.1.1.0/24      10.0.3.1                               0 65000 65001 i
+     10.2.2.0/24      0.0.0.0                  0         32768 i
+
+Displayed 2 routes and 2 total paths
+
+[36mr3# show ip bgp neighbors[0m
+BGP neighbor is 10.0.3.1, remote AS 65000, local AS 65002, external link
+  Local Role: undefined
+  Remote Role: undefined
+ Description: c2-core
+Hostname: c2
+  BGP version 4, remote router ID 10.255.0.2, local router ID 3.3.3.3
+  BGP state = Established, up for 01:06:52
+  Last read 00:00:51, Last write 00:00:51
+  Hold time is 180 seconds, keepalive interval is 60 seconds
+  Configured hold time is 180 seconds, keepalive interval is 60 seconds
+  Configured tcp-mss is 0, synced tcp-mss is 1448
+  Configured conditional advertisements interval is 60 seconds
+  Neighbor capabilities:
+    4 Byte AS: advertised and received
+    Extended Message: advertised and received
+    AddPath:
+      IPv4 Unicast: RX advertised and received
+    Paths-Limit:
+      IPv4 Unicast: advertised (0) and received (0)
+    Long-lived Graceful Restart: advertised and received
+      Address families by peer:
+    Route refresh: advertised and received
+    Enhanced Route Refresh: advertised and received
+    Address Family IPv4 Unicast: advertised and received
+    Hostname Capability: advertised (name: r3,domain name: n/a) received (name: c2,domain name: n/a)
+    Version Capability: not advertised not received
+    Link-Local Next Hop Capability: not advertised not received
+    Graceful Restart Capability: advertised and received
+      Remote Restart timer is 120 seconds
+      Address families by peer:
+            Graceful Restart Capability: advertised and received
+      Remote Restart timer is 120 seconds
+      Peer has restarted (N-bit is set)
+      Address families by peer:
+        none
+  Graceful restart information:
+    End-of-RIB send: IPv4 Unicast
+    End-of-RIB received: IPv4 Unicast
+    Local GR Mode: Helper*
+    Remote GR Mode: Helper
+
+    R bit: False
+    N bit: True
+    Timers:
+      Configured Restart Time(sec): 120
+      Received Restart Time(sec): 120
+      Configured LLGR Stale Path Time(sec): 0
+    IPv4 Unicast:
+      F bit: False
+      End-of-RIB sent: Yes
+      End-of-RIB sent after update: No
+      End-of-RIB received: Yes
+      Timers:
+        Configured Stale Path Time(sec): 360
+        LLGR Stale Path Time(sec): 0
+  Message statistics:
+    Inq depth is 0
+    Outq depth is 0
+                         Sent       Rcvd
+    Opens:                 12         11
+    Notifications:          4         16
+    Updates:               24         24
+    Keepalives:            83         78
+    Route Refresh:          0          0
+    Capability:             0          0
+    Total:                123        129
+
+  Prefix statistics:
+    Inbound filtered: 0
+    AS-PATH loop: 5
+    Originator loop: 0
+    Cluster loop: 0
+    Invalid next-hop: 0
+    Withdrawn: 0
+    Attributes discarded: 0
+
+  Minimum time between advertisement runs is 0 seconds
+  Update delay timer is 0 seconds (remaining: 0)
+
+ For address family: IPv4 Unicast
+  Update group 3, subgroup 3
+  Packet Queue length 0
+  Community attribute sent to this neighbor(all)
+  1 accepted, 1 sent prefixes, 0 received duplicates
+
+  Connections established 3; dropped 2
+  Last reset 01:14:50,  Notification received (OPEN Message Error/Bad Peer AS)
+  Message received that caused BGP to send a NOTIFICATION:
+    FFFFFFFF FFFFFFFF FFFFFFFF FFFFFFFF
+    00630104 FDE800B4 0AFF0002 46020601
+    04000100 01020202 00020246 00020641
+    040000FD E8020206 00020645 04000101
+    0102074C 05000101 00000206 49040263
+    32000204 40024078 02094707 00010180
+    000000
+  External BGP neighbor may be up to 1 hops away.
+Local host: 10.0.3.2, Local port: 44462
+Foreign host: 10.0.3.1, Foreign port: 179
+Nexthop: 10.0.3.2
+Nexthop global: fe80::a8c1:abff:fe7c:1e7d
+Nexthop local: fe80::a8c1:abff:fe7c:1e7d
+BGP connection: shared network
+BGP Connect Retry Timer in Seconds: 30
+Estimated round trip time: 10 ms
+Read thread: on  Write thread: on  FD used: 30
+
+[36mr3# show ip bgp 10.2.2.0/24[0m
+BGP routing table entry for 10.2.2.0/24, version 21
+Paths: (1 available, no best path)
+  Not advertised to any peer
+  Local
+    0.0.0.0 (inaccessible, import-check enabled) from 0.0.0.0 (3.3.3.3)
+      Origin IGP, metric 0, weight 32768, invalid, sourced, local
+      Last update: Sat Dec 19 01:54:22 2026
+    Characteristics:
+      BGPID: 3.3.3.3
+
+[2mNow I see the issue! The BGP route for 10.2.2.0/24 on r3 is showing as "invalid" with "inaccessible, import-check enabled". The next-hop 0.0.0.0 is inaccessible. This is because r3 has `network 10.2.2.0/24` in its BGP config, but r3 doesn't have a route to 10.2.2.0/24 in its routing table (the interface eth2 on r3 is 10.0.34.1/30, not in the 10.2.2.0/24 network).
+
+Wait, let me re-read the topology. The topology says:
+- r3 eth2 10.0.34.1/30 -- r4 eth1 10.0.34.2/30
+- r4 eth2 10.2.2.1/24 -- server 10.2.2.10
+
+So 10.2.2.0/24 is on r4's eth2, not r3. r3 needs to learn this route from r4 via OSPF, but the OSPF adjacency between r3 and r4 isn't forming.
+
+Let me check the OSPF network statements:[0m
+[36mr3# show running-config[0m
+Building configuration...
+
+Current configuration:
+!
+frr version 10.7.1_git
+frr defaults traditional
+hostname r3
+log file /tmp/frr.log informational
+service integrated-vtysh-config
+!
+interface eth1
+ ip address 10.0.3.2/30
+exit
+!
+interface eth2
+ ip address 10.0.34.1/30
+ ip ospf area 0
+ ip ospf network point-to-point
+exit
+!
+interface lo
+ ip address 3.3.3.3/32
+ ip ospf area 0
+exit
+!
+router bgp 65002
+ bgp router-id 3.3.3.3
+ no bgp ebgp-requires-policy
+ neighbor 10.0.3.1 remote-as 65000
+ neighbor 10.0.3.1 description c2-core
+ !
+ address-family ipv4 unicast
+  network 10.2.2.0/24
+ exit-address-family
+exit
+!
+router ospf
+ ospf router-id 3.3.3.3
+ redistribute bgp
+exit
+!
+end
+
+[2mI see the issue now. Looking at r3's config:
+- eth1 (10.0.3.2/30) - **no OSPF configured** (this is the link to c2)
+- eth2 (10.0.34.1/30) - has `ip ospf area 0`
+- lo (3.3.3.3/32) - has `ip ospf area 0`
+
+But there's no `network` statement in the OSPF router config to include the 10.0.3.0/30 subnet (the link to c2). However, the BGP session to c2 is established, so that's working.
+
+The real issue is that r3 and r4 are not forming an OSPF adjacency on the 10.0.34.0/30 link. Both routers have OSPF configured on that interface, but they're not becoming neighbors. Let me check if there's a network type mismatch or other issue:[0m
+[36mr3# show ip ospf neighbor detail[0m
+(no output)
+
+[36mr4# show ip ospf neighbor detail[0m
+(no output)
+
+[36mr3# show ip ospf database router[0m
+OSPF Router with ID (3.3.3.3)
+
+
+                Router Link States (Area 0.0.0.0)
+
+  LS age: 215
+  Options: 0x2  : *|-|-|-|-|-|E|-
+  LS Flags: 0x3  
+  Flags: 0x2 : ASBR
+  LS Type: router-LSA
+  Link State ID: 3.3.3.3 
+  Advertising Router: 3.3.3.3
+  LS Seq Number: 80000009
+  Checksum: 0x1cc5
+  Length: 48
+
+   Number of Links: 2
+
+    Link connected to: Stub Network
+     (Link ID) Net: 3.3.3.3
+     (Link Data) Network Mask: 255.255.255.255
+      Number of TOS metrics: 0
+       TOS 0 Metric: 0
+
+    Link connected to: Stub Network
+     (Link ID) Net: 10.0.34.0
+     (Link Data) Network Mask: 255.255.255.252
+      Number of TOS metrics: 0
+       TOS 0 Metric: 10
+
+[2mNow I see the problem. r3's OSPF router LSA shows only 2 links (the loopback and the 10.0.34.0/30 network), but there's no link for the 10.0.3.0/30 network (the connection to c2). This is expected since eth1 doesn't have OSPF configured.
+
+But the critical issue is that **both r3 and r4 have the same Router ID (3.3.3.3)**. Looking at r4's config again:
+
+```
+router ospf
+ ospf router-id 3.3.3.3
+```
+
+This is wrong - r4 should have `ospf router-id 4.4.4.4`. Having duplicate router IDs prevents OSPF from forming adjacencies properly.
+
+Let me verify this is the issue:[0m
+[36mr4# show running-config[0m
+Building configuration...
+
+Current configuration:
+!
+frr version 10.7.1_git
+frr defaults traditional
+hostname r4
+log file /tmp/frr.log informational
+service integrated-vtysh-config
+!
+interface eth1
+ ip address 10.0.34.2/30
+ ip ospf area 0
+ ip ospf network point-to-point
+exit
+!
+interface eth2
+ ip address 10.2.2.1/24
+ ip ospf area 0
+ ip ospf passive
+exit
+!
+interface lo
+ ip address 4.4.4.4/32
+ ip ospf area 0
+exit
+!
+router ospf
+ ospf router-id 3.3.3.3
+exit
+!
+end
+
+[2mI've found the root cause. Let me verify one more thing - checking if r3 has a route to 10.2.2.0/24:[0m
+[36mr3# show ip route 10.2.2.0/24[0m
+% Network not in table
+
+[2mNow I have the complete picture. Let me also check what r3's BGP is advertising to c2:[0m
+[36mr3# show ip bgp neighbors 10.0.3.1 advertised-routes[0m
+BGP table version is 21, local router ID is 3.3.3.3, vrf id 0
+Default local pref 100, local AS 65002
+Status codes:  s suppressed, d damped, h history, u unsorted, * valid, > best, = multipath,
+               i internal, r RIB-failure, S Stale, R Removed
+Nexthop codes: @NNN nexthop's vrf id, < announce-nh-self
+Origin codes:  i - IGP, e - EGP, ? - incomplete
+RPKI validation codes: V valid, I invalid, N Not found
+
+     Network          Next Hop            Metric LocPrf Weight Path
+ *>  10.1.1.0/24      0.0.0.0                                0 65000 65001 i
+
+Total number of prefixes 1, total number of paths 1
+
+[2mNow I have the complete picture. r3 is only advertising 10.1.1.0/24 to c2, not 10.2.2.0/24. This is because:
+
+1. r3 has `network 10.2.2.0/24` in its BGP config, but this only works if r3 has a route to 10.2.2.0/24 in its routing table
+2. r3 doesn't have a route to 10.2.2.0/24 because the OSPF adjacency with r4 isn't forming
+3. The OSPF adjacency isn't forming because **r4 has the wrong OSPF router-id configured as 3.3.3.3 instead of 4.4.4.4**
+
+Let me check one more thing to confirm:[0m
+[36mr3# show ip route 10.2.2.0/24[0m
+% Network not in table
+
+
+[32mPerfect. I now have all the evidence I need.
+
+## Root Cause Analysis
+
+**ROOT CAUSE:** r4 has an incorrect OSPF router-id configured as 3.3.3.3 (same as r3), which prevents the OSPF adjacency from forming between r3 and r4 on the 10.0.34.0/30 link.
+
+**EVIDENCE:**
+1. Both r3 and r4 show "Router ID: 3.3.3.3" in their OSPF output
+2. r4's running-config shows: `router ospf` → `ospf router-id 3.3.3.3` (should be 4.4.4.4)
+3. Both routers show "Neighbor Count is 0, Adjacent neighbor count is 0" on the 10.0.34.0/30 link
+4. r3 has no route to 10.2.2.0/24 in its routing table
+5. r3's BGP table shows 10.2.2.0/24 as "invalid" with "inaccessible, import-check enabled"
+6. r3 is only advertising 10.1.1.0/24 to c2, not 10.2.2.0/24
+
+**FIX:** Change r4's OSPF router-id from 3.3.3.3 to 4.4.4.4:
+```
+router ospf
+ ospf router-id 4.4.4.4
+```
+
+This will allow r3 and r4 to form an OSPF adjacency, learn the 10.2.2.0/24 route via OSPF, and then r3 can advertise it via BGP to c2, enabling connectivity from client 10.1.1.10 to server 10.2.2.10.[0m
+[2m37 commands, 349.5 s[0m
