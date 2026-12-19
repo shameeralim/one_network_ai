@@ -43,30 +43,119 @@ written before any AI run.
 - Results of every run, with every command and output: [`results/`](results/), scored in
   [`results/SUMMARY.md`](results/SUMMARY.md). Reproduce with `./run_all.sh MODEL OUTDIR MAX_STEPS [FAULTS...]`.
 
-## Run it yourself (macOS on Apple silicon)
+## Build it yourself, step by step
+
+This is the same order as the video. Commands are for macOS on Apple silicon; the Linux difference is noted at each step.
+
+### 1. Something to run containers
+
+containerlab needs a Linux kernel. On a Mac, [Colima](https://github.com/abiosoft/colima) runs a small Linux VM with the
+Docker engine in it:
 
 ```bash
 brew install colima docker
 colima start --cpu 4 --memory 8 --vm-type vz
-./clab deploy                         # containerlab runs in its own container, see ./clab
-./faults/fault.py check               # client -> server: OK
-./faults/fault.py inject 1            # break it
-docker exec -it clab-netfaults-r1 vtysh   # look around yourself first
 ```
 
-The agent needs Python with `mlx-vlm` and the model (about 32 GB on disk, 64 GB of memory recommended):
+On Linux: install Docker and skip this step.
+
+### 2. The topology file
+
+[`lab/netfaults.clab.yml`](lab/netfaults.clab.yml) is the whole network:
+
+- `defaults`: every node is `kind: frr` from `quay.io/frrouting/frr:containerlab-10.7.1`, unless it says otherwise.
+  FRR's CLI, `vtysh`, looks a lot like Cisco IOS.
+- `nodes`: each router gets a `startup-config` and the routing `daemons` it needs (r1 and r4 only `ospfd`, the rest
+  `ospfd` and `bgpd`). `client` and `server` are `kind: linux` (Alpine), and their `exec` lines set an address and a
+  default route.
+- `links`: two endpoints each (node and interface), all pinned to `mtu: 1500` like a real network. Fault 1 depends on it.
+
+[`clab`](clab) is a small wrapper that runs containerlab 0.83.0 inside its own container, pointed at the Docker engine,
+because containerlab itself runs on Linux. On Linux: [install containerlab](https://containerlab.dev/install/) and run
+`containerlab deploy -t lab/netfaults.clab.yml` (and the same for `destroy`, `graph`).
+
+### 3. The router configs
+
+Ordinary FRR configs in [`lab/configs/`](lab/configs). r2, the Site A edge: OSPF area 0 on the inside interfaces,
+`redistribute bgp` into OSPF, `router bgp 65001` with an eBGP neighbor to the core, and the client network
+`10.1.1.0/24` advertised out through `ip prefix-list SITE-A-OUT seq 5 permit 10.1.0.0/16 le 24` (fault 4 removes the
+`le 24`).
+
+### 4. Bring it up and look at it yourself
 
 ```bash
-python3 -m venv ~/mlx && ~/mlx/bin/pip install mlx-vlm
-~/mlx/bin/python agent/netagent.py --model lmstudio-community/Qwen4-35B-A3B-MLX-4bit \
-    --problem "client 10.1.1.10 cannot reach server 10.2.2.10"
-./faults/fault.py restore 1
-./clab destroy --cleanup
+./clab deploy                                  # about a minute; ends with a table of the containers
+docker exec -it clab-netfaults-r2 vtysh
+  show ip ospf neighbor                        # r1 Full
+  show bgp summary                             # c1 up, 1 prefix received
+  exit
+./faults/fault.py check                        # client -> server: OK
 ```
 
-On Linux, install containerlab directly and replace `./clab` with `containerlab ... -t lab/netfaults.clab.yml`.
-To use another model (Ollama, LM Studio, a cloud API), only the generation loop in `netagent.py` changes; the tool and
-the prompts stay the same.
+### 5. The model, running locally
+
+- Model: Qwen4-35B-A3B (mixture of experts, about 3B active per token), 4-bit MLX build:
+  [lmstudio-community/Qwen4-35B-A3B-MLX-4bit](https://huggingface.co/lmstudio-community/Qwen4-35B-A3B-MLX-4bit).
+  About 30 GB on disk; 64 GB of memory recommended.
+- Runtime: [mlx-vlm](https://github.com/Blaizzy/mlx-vlm), on Apple's MLX framework (the Mac's GPU).
+
+```bash
+python3 -m venv ~/dev/mlx-tools
+source ~/dev/mlx-tools/bin/activate
+pip install mlx-vlm
+```
+
+The model downloads from Hugging Face the first time you run the agent (step 9), so start that early.
+Not on a Mac, or want Ollama, LM Studio or a cloud API? Only the text generation and the tool-call parsing in
+`netagent.py` change (`stream_generate` and `parse_calls`); the tool and the prompts stay the same.
+
+### 6. The agent loop
+
+[`agent/netagent.py`](agent/netagent.py), about 80 lines:
+
+- `TOOLS`: the description the model reads. One tool, `run_show_command(device, command)`, with `device` limited to the
+  six routers. The model never touches a router; it can only ask.
+- The loop: the messages start with the two prompts and the problem. Each step, the model writes an answer or one or more
+  tool calls. `parse_calls` pulls the calls out of its text, `run_show` runs each one, and the router's output is
+  added to the messages as a `tool` message. Then round again.
+- It stops when the model writes text with no tool call (the answer), or after `--max-steps` steps (default 25).
+
+### 7. The guardrail
+
+`run_show` is the only door into the network:
+
+- the device must be one of the six;
+- the command must fully match `show [\w .:/|\-]+`: no `;`, no second command. The `|` is there for vtysh's own
+  `| include` filter, not a shell pipe;
+- it runs as `docker exec clab-netfaults-<device> vtysh -c "<command>"`, a list of arguments with no shell.
+
+Anything else is refused before it reaches a router. Read-only is in the code, not in the prompt.
+
+### 8. The prompts
+
+- [`prompts/system.md`](prompts/system.md): how to work (look only, start from the symptom, hop by hop, don't repeat
+  commands) and how to answer (ROOT CAUSE, EVIDENCE, FIX).
+- [`prompts/network.md`](prompts/network.md): the network, like a page from your source of truth: devices, links,
+  addressing, AS numbers, and what each edge router is meant to advertise.
+
+No fine-tuning, nothing network-specific about the model.
+
+### 9. Break it and run the agent
+
+The faults are in [`faults/faults.json`](faults/faults.json): for each one, the commands that break it (`inject`), the
+commands that put it back (`restore`), and the right answer (`truth`), written before any AI run.
+[`faults/fault.py`](faults/fault.py) runs them with `docker exec` and pings until the path changes.
+
+```bash
+./faults/fault.py inject 1                     # client -> server FAIL
+python agent/netagent.py --max-steps 25 --problem "client 10.1.1.10 cannot reach server 10.2.2.10"
+./faults/fault.py restore 1
+```
+
+Add `--log run.json` to keep every command and output, `--model <path or Hugging Face repo>` (or `NETAGENT_MODEL`) for
+another MLX model. To repeat the test runs: `./run_all.sh MODEL OUTDIR MAX_STEPS [FAULTS...]`.
+
+When you are done: `./clab destroy --cleanup`, then `colima stop`.
 
 ## Using this at work
 
