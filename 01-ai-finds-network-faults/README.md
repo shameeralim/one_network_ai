@@ -28,6 +28,7 @@ client 10.1.1.10
 | 3 | Duplicate OSPF router ID | r4 (same as r3) |
 | 4 | Prefix list missing `le 24` | r2 outbound to c1 |
 | 5 | iBGP without next-hop-self | c2 toward c1 |
+| 6 | BGP neighbor shut down (added in the long tutorial, as the "add your own fault" example) | c1 toward r2 |
 
 Each one breaks the same thing: the client cannot reach the server. The exact commands that inject and remove each
 fault, and what counts as a correct diagnosis, are in [`faults/faults.json`](faults/faults.json). The scoring rule was
@@ -156,6 +157,27 @@ Add `--log run.json` to keep every command and output, `--model <path or Hugging
 another MLX model. To repeat the test runs: `./run_all.sh MODEL OUTDIR MAX_STEPS [FAULTS...]`.
 
 When you are done: `./clab destroy --cleanup`, then `colima stop`.
+
+### See what the model sees
+
+[`agent/peek.py`](agent/peek.py) shows the first step of a run without touching the lab:
+
+```bash
+python agent/peek.py prompt     # the full text the model receives: tool description, prompts, problem
+python agent/peek.py reply      # loads the model and prints its raw first reply (the tool call) and what parse_calls() makes of it
+```
+
+### Make it yours
+
+- **Add a fault:** copy an entry in `faults/faults.json` (fault 6 is the simplest example): the commands that break it
+  (`inject`), the commands that put it back (`restore`) and what counts as a correct answer (`truth`). Each step is
+  `[device, "sh" | "vtysh" | "conf", command...]`. Then `./faults/fault.py inject 6` and run the agent.
+- **Point it at real routers:** change only `run_show()`. Swap `docker exec` for an SSH library, keep the show-only
+  check, and use an account that can only read.
+- **Give it a new ability:** add a second entry to `TOOLS` and a function that runs it, with its own checks.
+- **Use another model or runtime:** change the `load` and `stream_generate` lines, and `parse_calls()` if the model
+  writes tool calls in a different format.
+- **Write down intent:** the cheapest improvement. Say in `prompts/network.md` what each policy is meant to do.
 
 ## Using this at work
 

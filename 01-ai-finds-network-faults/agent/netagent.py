@@ -23,7 +23,10 @@ def run_show(device, command):
     command = " ".join(command.split())
     if device not in DEVICES: return f"% Unknown device '{device}'. Devices: {', '.join(DEVICES)}"
     if not re.fullmatch(r"show [\w .:/|\-]+", command): return "% Refused: only single 'show' commands are allowed."
-    r = subprocess.run(["docker", "exec", f"clab-netfaults-{device}", "vtysh", "-c", command], capture_output=True, text=True, timeout=30)
+    try:
+        r = subprocess.run(["docker", "exec", f"clab-netfaults-{device}", "vtysh", "-c", command], capture_output=True, text=True, timeout=30)
+    except subprocess.TimeoutExpired:
+        return "% Timed out after 30 seconds."
     out = (r.stdout + r.stderr).strip() or "(no output)"
     return out if len(out) < 6000 else out[:6000] + "\n... (output truncated)"
 

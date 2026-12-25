@@ -25,6 +25,11 @@
      "symptom": "client 10.1.1.10 cannot reach server 10.2.2.10",
      "inject":  [["c2", "conf", "router bgp 65000", "address-family ipv4 unicast", "no neighbor 10.255.0.1 next-hop-self"], ["c2", "vtysh", "clear bgp 10.255.0.1 soft out"]],
      "restore": [["c2", "conf", "router bgp 65000", "address-family ipv4 unicast", "neighbor 10.255.0.1 next-hop-self"], ["c2", "vtysh", "clear bgp 10.255.0.1 soft out"]],
-     "truth": {"device": "c2 (route seen invalid on c1)", "cause": "c2 does not set next-hop-self toward c1, so c1 gets 10.2.2.0/24 with next hop 10.0.3.2, which c1 cannot reach; the route is not used"}}
+     "truth": {"device": "c2 (route seen invalid on c1)", "cause": "c2 does not set next-hop-self toward c1, so c1 gets 10.2.2.0/24 with next hop 10.0.3.2, which c1 cannot reach; the route is not used"}},
+    {"id": 6, "name": "BGP neighbor shut down",
+     "symptom": "client 10.1.1.10 cannot reach server 10.2.2.10",
+     "inject":  [["c1", "conf", "router bgp 65000", "neighbor 10.0.2.1 shutdown"]],
+     "restore": [["c1", "conf", "router bgp 65000", "no neighbor 10.0.2.1 shutdown"]],
+     "truth": {"device": "c1 (or the r2-c1 session)", "cause": "the eBGP session from c1 to r2 (10.0.2.1) is administratively shut down on c1, so Site A's route never reaches the core and Site B's route never reaches r2"}}
   ]
 }
